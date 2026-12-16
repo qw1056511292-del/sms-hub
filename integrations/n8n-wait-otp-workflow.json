@@ -1,0 +1,66 @@
+{
+  "name": "SMS Hub - Wait for OTP & Forward to Feishu/Webhook",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.SMS_HUB_URL }}/api/v1/phones/{{ encodeURIComponent($env.SMS_TARGET_PHONE || '+15550101234') }}/wait",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "timeout", "value": "90" },
+            { "name": "sender", "value": "" }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $env.SMS_HUB_TOKEN }}" }
+          ]
+        },
+        "options": {
+          "timeout": 100000
+        }
+      },
+      "id": "wait-for-otp",
+      "name": "Wait for New OTP Code",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [500, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            { "id": "code", "name": "otp_code", "value": "={{ $json.code }}", "type": "string" },
+            { "id": "phone", "name": "phone", "value": "={{ $json.phone }}", "type": "string" },
+            { "id": "sender", "name": "sender", "value": "={{ $json.sender }}", "type": "string" },
+            { "id": "content", "name": "content", "value": "={{ $json.content }}", "type": "string" }
+          ]
+        }
+      },
+      "id": "extract-fields",
+      "name": "Extract OTP Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Wait for New OTP Code", "type": "main", "index": 0 }]]
+    },
+    "Wait for New OTP Code": {
+      "main": [[{ "node": "Extract OTP Fields", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" }
+}

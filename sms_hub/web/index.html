@@ -1,0 +1,594 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SMS Hub · 多渠道统一接码与团队 2FA 控制台</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #121931;
+      --panel-2: #182242;
+      --border: #25335c;
+      --text: #e6ecf8;
+      --muted: #8ea0c8;
+      --primary: #4f8cff;
+      --primary-hover: #3b78eb;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 24px;
+      background: rgba(18, 25, 49, 0.9);
+      border-bottom: 1px solid var(--border);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(8px);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; }
+    .badge {
+      font-size: 11px; padding: 2px 8px; border-radius: 999px;
+      background: rgba(79, 140, 255, 0.16); color: #9ec0ff; border: 1px solid rgba(79, 140, 255, 0.35);
+    }
+    .badge.green { background: rgba(34, 197, 94, 0.14); color: #86efac; border-color: rgba(34, 197, 94, 0.35); }
+    .badge.amber { background: rgba(245, 158, 11, 0.14); color: #fcd34d; border-color: rgba(245, 158, 11, 0.35); }
+    .badge.red { background: rgba(239, 68, 68, 0.14); color: #fca5a5; border-color: rgba(239, 68, 68, 0.35); }
+    .container { max-width: 1160px; margin: 20px auto; padding: 0 18px 60px; }
+    .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+    .tab-btn {
+      background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+      padding: 9px 16px; border-radius: 10px; cursor: pointer; font-size: 14px; font-weight: 500;
+    }
+    .tab-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 18px; margin-bottom: 16px;
+    }
+    .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    input, select, textarea {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 11px; font-size: 13px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--primary); }
+    button {
+      background: var(--primary); color: #fff; border: none; border-radius: 8px;
+      padding: 8px 14px; font-size: 13px; font-weight: 500; cursor: pointer;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    button.ghost:hover { background: var(--panel-2); }
+    button.danger { background: rgba(239, 68, 68, 0.18); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .msg-item {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 16px;
+      padding: 14px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--border);
+      margin-bottom: 10px;
+    }
+    .msg-meta { font-size: 12px; color: var(--muted); display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+    .msg-body { font-size: 14px; word-break: break-word; }
+    .otp-box {
+      display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0;
+    }
+    .otp-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 22px; font-weight: 700; letter-spacing: 2px; color: #93c5fd;
+      background: rgba(79, 140, 255, 0.14); padding: 4px 12px; border-radius: 8px;
+      border: 1px dashed rgba(79, 140, 255, 0.45);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 12px; }
+    .grid-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .hidden { display: none !important; }
+    .login-wrap { max-width: 440px; margin: 90px auto; }
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; background: #1e293b; color: #fff;
+      padding: 10px 16px; border-radius: 10px; border: 1px solid var(--primary);
+      font-size: 13px; z-index: 99; box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .secret-box {
+      background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.4);
+      padding: 12px; border-radius: 10px; margin-bottom: 14px; word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <span>📡 SMS Hub</span>
+      <span class="badge">v1.0</span>
+      <span id="whoami-badge" class="badge green hidden"></span>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button id="btn-refresh" class="ghost hidden" onclick="refreshAll()">刷新</button>
+      <button id="btn-logout" class="ghost hidden" onclick="logout()">退出登录</button>
+    </div>
+  </header>
+
+  <div id="login-view" class="container login-wrap">
+    <div class="card">
+      <h2 style="margin:0 0 8px;">登录 SMS Hub 控制台</h2>
+      <p class="muted" style="margin:0 0 16px;">输入管理员或团队成员 API Token（仅保存在当前浏览器本地）。仅限自有合规号码的 2FA 共享与自动化测试。</p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <input id="token-input" type="password" placeholder="粘贴 SMS_API_TOKEN 或子令牌 (smsh_...)" />
+        <button onclick="login()">进入控制台</button>
+        <div id="login-err" class="muted" style="color:#fca5a5;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="app-view" class="container hidden">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="inbox" onclick="switchTab('inbox')">实时短信箱</button>
+      <button class="tab-btn" data-tab="phones" onclick="switchTab('phones')">号码路由表</button>
+      <button class="tab-btn admin-only hidden" data-tab="notifiers" onclick="switchTab('notifiers')">机器人推送</button>
+      <button class="tab-btn admin-only hidden" data-tab="tokens" onclick="switchTab('tokens')">团队分权 Token</button>
+      <button class="tab-btn admin-only hidden" data-tab="audit" onclick="switchTab('audit')">取码审计日志</button>
+    </div>
+
+    <!-- 实时短信箱 -->
+    <section id="tab-inbox">
+      <div class="card">
+        <div class="toolbar">
+          <select id="filter-phone" onchange="loadMessages()">
+            <option value="">全部授权号码</option>
+          </select>
+          <input id="filter-sender" placeholder="按发送方/关键词过滤 (如 OpenAI)" oninput="debounceLoadMessages()" />
+          <label class="muted" style="display:flex;align-items:center;gap:5px;cursor:pointer;">
+            <input id="auto-refresh" type="checkbox" checked onchange="toggleAutoRefresh()" /> 自动刷新(4s)
+          </label>
+          <button class="ghost" onclick="loadMessages(true)">同步上游并刷新</button>
+        </div>
+        <div id="messages-list"></div>
+      </div>
+    </section>
+
+    <!-- 号码路由表 -->
+    <section id="tab-phones" class="hidden">
+      <div class="card admin-only hidden">
+        <h3 style="margin:0 0 10px;">注册 / 更新号码</h3>
+        <div class="grid-form">
+          <input id="p-phone" placeholder="Phone (e.g. +15550101234)" />
+          <select id="p-provider">
+            <option value="storytrain">storytrain</option>
+            <option value="roamless">roamless</option>
+            <option value="smsforwarder">smsforwarder</option>
+            <option value="push">push / 通用 Webhook</option>
+          </select>
+          <input id="p-country" placeholder="国家/地区 (如 Canada)" />
+          <input id="p-label" placeholder="备注标签 (如 跨境店铺1)" />
+          <input id="p-expires" placeholder="到期日 (如 2027-01-14)" />
+        </div>
+        <button onclick="addPhone()">保存号码</button>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>号码</th><th>渠道</th><th>地区/标签</th><th>有效期</th><th>缓存短信</th><th class="admin-only hidden">操作</th></tr>
+          </thead>
+          <tbody id="phones-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 机器人推送 -->
+    <section id="tab-notifiers" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 10px;">新增推送通道（Slack / Discord / Telegram / 飞书 / 钉钉 / 企微 / Webhook）</h3>
+        <div class="grid-form">
+          <input id="n-name" placeholder="规则名称 (如 Team Slack / 运营飞书群)" />
+          <select id="n-channel">
+            <option value="slack">Slack Incoming Webhook (slack)</option>
+            <option value="discord">Discord Webhook (discord)</option>
+            <option value="telegram">Telegram Bot (telegram)</option>
+            <option value="feishu">飞书机器人 (feishu)</option>
+            <option value="dingtalk">钉钉机器人 (dingtalk)</option>
+            <option value="wecom">企业微信机器人 (wecom)</option>
+            <option value="webhook">自定义签名 Webhook</option>
+          </select>
+          <input id="n-url" placeholder="Webhook URL（Telegram 填 BotToken 或 URL）" />
+          <input id="n-secret" placeholder="签名密钥 / Telegram chat_id（可选）" />
+          <input id="n-phones" placeholder="适用号码，逗号分隔，默认 *" value="*" />
+          <input id="n-sender" placeholder="关键词过滤（可选，如 OpenAI）" />
+        </div>
+        <label class="muted" style="display:inline-flex;align-items:center;gap:6px;margin-right:14px;">
+          <input id="n-mask" type="checkbox" /> 推送时对接收号码脱敏（如 +155****1234）
+        </label>
+        <button onclick="addNotifier()">添加推送规则</button>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>名称</th><th>渠道</th><th>适用号码</th><th>最近状态</th><th>操作</th></tr>
+          </thead>
+          <tbody id="notifiers-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 团队分权 Token -->
+    <section id="tab-tokens" class="hidden">
+      <div id="new-token-banner" class="secret-box hidden"></div>
+      <div class="card">
+        <h3 style="margin:0 0 10px;">签发团队子令牌（按号码最小权限隔离）</h3>
+        <div class="grid-form">
+          <input id="t-name" placeholder="成员/设备名称 (如 运营-小王 / 备用机A)" />
+          <select id="t-role">
+            <option value="member">member（仅查授权号码短信/验证码）</option>
+            <option value="ingest">ingest（仅推送入站，不可读短信）</option>
+            <option value="admin">admin（管理员）</option>
+          </select>
+          <input id="t-phones" placeholder="授权号码，逗号分隔或 *" value="*" />
+          <input id="t-senders" placeholder="允许查看的关键词白名单（留空=全部）" />
+        </div>
+        <button onclick="createToken()">生成子令牌</button>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>名称</th><th>角色</th><th>前缀</th><th>授权号码</th><th>最近使用</th><th>操作</th></tr>
+          </thead>
+          <tbody id="tokens-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 审计日志 -->
+    <section id="tab-audit" class="hidden">
+      <div class="card">
+        <div class="toolbar">
+          <button class="ghost" onclick="loadAudit()">刷新日志</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>时间</th><th>主体</th><th>动作</th><th>号码</th><th>详情</th><th>IP</th></tr>
+          </thead>
+          <tbody id="audit-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    // 自动适配根路径 /ui 与子路径 /sms/ui
+    const API_BASE = (() => {
+      let p = window.location.pathname;
+      if (p.endsWith("/ui")) p = p.slice(0, -3);
+      if (p.endsWith("/ui/")) p = p.slice(0, -4);
+      return p.replace(/\/+$/, "");
+    })();
+
+    let TOKEN = localStorage.getItem("sms_hub_token") || "";
+    let WHOAMI = null;
+    let refreshTimer = null;
+    let debounceTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.add("hidden"), 2500);
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function fmtTs(ts) {
+      if (!ts) return "-";
+      const d = new Date(ts * 1000);
+      return d.toLocaleString("zh-CN", { hour12: false });
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { "Accept": "application/json", ...(opts.headers || {}) };
+      if (TOKEN) headers["Authorization"] = "Bearer " + TOKEN;
+      if (opts.body && typeof opts.body === "object") {
+        headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(opts.body);
+      }
+      const res = await fetch(API_BASE + path, { ...opts, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+      return data;
+    }
+
+    async function login() {
+      const raw = document.getElementById("token-input").value.trim();
+      if (!raw) return;
+      TOKEN = raw;
+      try {
+        await initApp();
+        localStorage.setItem("sms_hub_token", TOKEN);
+        document.getElementById("login-err").textContent = "";
+      } catch (e) {
+        TOKEN = "";
+        document.getElementById("login-err").textContent = "鉴权失败: " + e.message;
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem("sms_hub_token");
+      TOKEN = "";
+      WHOAMI = null;
+      clearInterval(refreshTimer);
+      document.getElementById("app-view").classList.add("hidden");
+      document.getElementById("login-view").classList.remove("hidden");
+      document.getElementById("btn-logout").classList.add("hidden");
+      document.getElementById("btn-refresh").classList.add("hidden");
+      document.getElementById("whoami-badge").classList.add("hidden");
+    }
+
+    async function initApp() {
+      WHOAMI = await api("/api/v1/whoami");
+      document.getElementById("login-view").classList.add("hidden");
+      document.getElementById("app-view").classList.remove("hidden");
+      document.getElementById("btn-logout").classList.remove("hidden");
+      document.getElementById("btn-refresh").classList.remove("hidden");
+      const wb = document.getElementById("whoami-badge");
+      wb.textContent = `${WHOAMI.name} (${WHOAMI.role})`;
+      wb.classList.remove("hidden");
+
+      document.querySelectorAll(".admin-only").forEach(el => {
+        el.classList.toggle("hidden", WHOAMI.role !== "admin");
+      });
+
+      await refreshAll();
+      toggleAutoRefresh();
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+      ["inbox", "phones", "notifiers", "tokens", "audit"].forEach(t => {
+        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
+      });
+      if (name === "notifiers") loadNotifiers();
+      if (name === "tokens") loadTokens();
+      if (name === "audit") loadAudit();
+    }
+
+    async function refreshAll() {
+      await loadPhones();
+      await loadMessages(false);
+      if (WHOAMI && WHOAMI.role === "admin") {
+        loadNotifiers();
+        loadTokens();
+      }
+    }
+
+    function toggleAutoRefresh() {
+      clearInterval(refreshTimer);
+      if (document.getElementById("auto-refresh").checked) {
+        refreshTimer = setInterval(() => loadMessages(false), 4000);
+      }
+    }
+
+    function debounceLoadMessages() {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => loadMessages(false), 300);
+    }
+
+    async function loadPhones() {
+      const data = await api("/api/v1/phones");
+      const sel = document.getElementById("filter-phone");
+      const cur = sel.value;
+      sel.innerHTML = '<option value="">全部授权号码</option>' + data.phones.map(
+        p => `<option value="${esc(p.phone)}">${esc(p.phone)} · ${esc(p.label || p.country || p.provider)}</option>`
+      ).join("");
+      sel.value = cur;
+
+      const tbody = document.getElementById("phones-tbody");
+      tbody.innerHTML = data.phones.map(p => `
+        <tr>
+          <td class="mono"><b>${esc(p.phone)}</b></td>
+          <td><span class="badge">${esc(p.provider)}</span></td>
+          <td>${esc([p.country, p.label].filter(Boolean).join(" / ") || "-")}</td>
+          <td>${esc(p.expires_at || "-")}</td>
+          <td>${p.cached_messages}</td>
+          <td class="${WHOAMI.role === 'admin' ? '' : 'hidden'}">
+            <button class="danger" onclick="deletePhone('${esc(p.phone)}')">移除</button>
+          </td>
+        </tr>
+      `).join("") || '<tr><td colspan="6" class="muted">暂无号码</td></tr>';
+    }
+
+    async function loadMessages(syncUpstream = false) {
+      const phone = document.getElementById("filter-phone").value;
+      const sender = document.getElementById("filter-sender").value.trim();
+      const params = new URLSearchParams({ limit: "30", sync: syncUpstream ? "1" : "0" });
+      if (phone) params.set("phone", phone);
+      if (sender) params.set("sender", sender);
+      const data = await api("/api/v1/messages?" + params.toString());
+      const box = document.getElementById("messages-list");
+      if (!data.messages.length) {
+        box.innerHTML = '<div class="muted" style="padding:20px;text-align:center;">暂无短信记录</div>';
+        return;
+      }
+      box.innerHTML = data.messages.map(m => `
+        <div class="msg-item">
+          <div>
+            <div class="msg-meta">
+              <span class="mono" style="color:#fff;">${esc(m.phone)}</span>
+              <span class="badge">${esc(m.provider)}</span>
+              <span>发件方: ${esc(m.sender)}</span>
+              <span>${esc(m.time || fmtTs(m.received_at))}</span>
+            </div>
+            <div class="msg-body">${esc(m.content)}</div>
+          </div>
+          <div class="otp-box">
+            ${m.code ? `<div class="otp-code">${esc(m.code)}</div>
+            <button onclick="copyText('${esc(m.code)}')">复制验证码</button>` : '<span class="muted">无数字码</span>'}
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function copyText(txt) {
+      try {
+        await navigator.clipboard.writeText(txt);
+        showToast("已复制: " + txt);
+      } catch {
+        prompt("请手动复制:", txt);
+      }
+    }
+
+    async function addPhone() {
+      try {
+        await api("/api/v1/phones", {
+          method: "POST",
+          body: {
+            phone: document.getElementById("p-phone").value.trim(),
+            provider: document.getElementById("p-provider").value,
+            country: document.getElementById("p-country").value.trim(),
+            label: document.getElementById("p-label").value.trim(),
+            expires_at: document.getElementById("p-expires").value.trim(),
+          },
+        });
+        showToast("号码已保存");
+        document.getElementById("p-phone").value = "";
+        await loadPhones();
+      } catch (e) { showToast("失败: " + e.message); }
+    }
+
+    async function deletePhone(ph) {
+      if (!confirm("确认从路由表移除 " + ph + "？")) return;
+      await api("/api/v1/phones/" + encodeURIComponent(ph), { method: "DELETE" });
+      showToast("已移除");
+      await loadPhones();
+    }
+
+    async function loadNotifiers() {
+      const data = await api("/api/v1/notifiers");
+      document.getElementById("notifiers-tbody").innerHTML = data.notifiers.map(n => `
+        <tr>
+          <td><b>${esc(n.name)}</b></td>
+          <td><span class="badge">${esc(n.channel)}</span></td>
+          <td class="mono">${esc((n.phones || []).join(", "))}</td>
+          <td>${n.last_status ? `<span class="badge ${n.last_status === 'ok' ? 'green' : 'red'}">${esc(n.last_status)}</span> <span class="muted">${esc(n.last_error || '')}</span>` : '<span class="muted">未发送</span>'}</td>
+          <td style="display:flex;gap:6px;">
+            <button class="ghost" onclick="testNotifier(${n.id})">测试</button>
+            <button class="danger" onclick="deleteNotifier(${n.id})">删除</button>
+          </td>
+        </tr>
+      `).join("") || '<tr><td colspan="5" class="muted">尚未配置推送规则</td></tr>';
+    }
+
+    async function addNotifier() {
+      try {
+        await api("/api/v1/notifiers", {
+          method: "POST",
+          body: {
+            name: document.getElementById("n-name").value.trim(),
+            channel: document.getElementById("n-channel").value,
+            webhook_url: document.getElementById("n-url").value.trim(),
+            secret: document.getElementById("n-secret").value.trim(),
+            phones: document.getElementById("n-phones").value.trim() || "*",
+            sender_filter: document.getElementById("n-sender").value.trim(),
+            mask_phone: document.getElementById("n-mask").checked,
+          },
+        });
+        showToast("推送规则已添加");
+        document.getElementById("n-name").value = "";
+        document.getElementById("n-url").value = "";
+        document.getElementById("n-secret").value = "";
+        await loadNotifiers();
+      } catch (e) { showToast("失败: " + e.message); }
+    }
+
+    async function testNotifier(id) {
+      try {
+        const res = await api(`/api/v1/notifiers/${id}/test`, { method: "POST" });
+        showToast("测试成功: " + res.detail);
+      } catch (e) {
+        showToast("测试失败: " + e.message);
+      }
+      await loadNotifiers();
+    }
+
+    async function deleteNotifier(id) {
+      await api(`/api/v1/notifiers/${id}`, { method: "DELETE" });
+      showToast("已删除");
+      await loadNotifiers();
+    }
+
+    async function loadTokens() {
+      const data = await api("/api/v1/tokens");
+      document.getElementById("tokens-tbody").innerHTML = data.tokens.map(t => `
+        <tr>
+          <td><b>${esc(t.name)}</b></td>
+          <td><span class="badge ${t.role === 'admin' ? 'amber' : 'green'}">${esc(t.role)}</span></td>
+          <td class="mono">${esc(t.token_prefix)}</td>
+          <td class="mono">${esc((t.allowed_phones || []).join(", "))}</td>
+          <td class="muted">${fmtTs(t.last_used_at)}</td>
+          <td><button class="danger" onclick="revokeToken(${t.id})">吊销</button></td>
+        </tr>
+      `).join("") || '<tr><td colspan="6" class="muted">暂无团队子令牌（当前仅根管理员令牌有效）</td></tr>';
+    }
+
+    async function createToken() {
+      try {
+        const res = await api("/api/v1/tokens", {
+          method: "POST",
+          body: {
+            name: document.getElementById("t-name").value.trim(),
+            role: document.getElementById("t-role").value,
+            allowed_phones: document.getElementById("t-phones").value.trim() || "*",
+            sender_allowlist: document.getElementById("t-senders").value.trim(),
+          },
+        });
+        const tok = res.token_info.token;
+        const banner = document.getElementById("new-token-banner");
+        banner.innerHTML = `<b>子令牌已生成（仅展示这一次，请立即保存）：</b><br/><span class="mono">${esc(tok)}</span> <button style="margin-left:8px;" onclick="copyText('${esc(tok)}')">复制</button>`;
+        banner.classList.remove("hidden");
+        document.getElementById("t-name").value = "";
+        await loadTokens();
+      } catch (e) { showToast("失败: " + e.message); }
+    }
+
+    async function revokeToken(id) {
+      if (!confirm("确认吊销该子令牌？吊销后立即失效。")) return;
+      await api(`/api/v1/tokens/${id}`, { method: "DELETE" });
+      showToast("已吊销");
+      await loadTokens();
+    }
+
+    async function loadAudit() {
+      const data = await api("/api/v1/audit?limit=100");
+      document.getElementById("audit-tbody").innerHTML = data.logs.map(l => `
+        <tr>
+          <td class="muted">${fmtTs(l.ts)}</td>
+          <td>${esc(l.actor_name)} <span class="badge">${esc(l.actor_role)}</span></td>
+          <td class="mono">${esc(l.action)}</td>
+          <td class="mono">${esc(l.phone || "-")}</td>
+          <td>${esc(l.detail || "-")}</td>
+          <td class="mono muted">${esc(l.remote_ip || "-")}</td>
+        </tr>
+      `).join("") || '<tr><td colspan="6" class="muted">暂无审计记录</td></tr>';
+    }
+
+    if (TOKEN) {
+      initApp().catch(() => logout());
+    }
+  </script>
+</body>
+</html>

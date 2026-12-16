@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sms-hub"
+version = "1.0.0"
+description = "Self-hosted Multi-Channel Phone-Centric SMS & Team 2FA Hub with RBAC, Bot Notifiers, Web Console, and MCP Server (Zero Dependencies)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+sms-hub = "sms_hub.__main__:main"
+sms-hub-server = "sms_hub.server:main"
+sms-hub-mcp = "sms_hub.mcp_server:main"
+sms-hub-roamless = "sms_hub.providers.roamless:main"
+
+[tool.setuptools.packages.find]
+include = ["sms_hub*"]
+
+[tool.setuptools.package-data]
+sms_hub = ["web/*.html"]
