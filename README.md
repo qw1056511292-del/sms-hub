@@ -6,6 +6,8 @@
 [![Glama MCP Server](https://glama.ai/mcp/servers/qw1056511292-del/sms-hub/badge)](https://glama.ai/mcp/servers/qw1056511292-del/sms-hub)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-qw1056511292-del-sms-hub-260a349c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-qw1056511292-del-sms-hub-260a349c)
+
 
 English | [简体中文](README.zh-CN.md)
 
