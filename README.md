@@ -3,6 +3,7 @@
 **Self-Hosted Multi-Channel SMS & Team 2FA Hub — Zero-Dependency Python REST API, RBAC, Bot Forwarding, Web Console, and Built-in MCP Server for AI Agents & Playwright QA.**
 
 [![CI](https://github.com/qw1056511292-del/sms-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/qw1056511292-del/sms-hub/actions/workflows/ci.yml)
+[![Glama MCP Server](https://glama.ai/mcp/servers/qw1056511292-del/sms-hub/badge)](https://glama.ai/mcp/servers/qw1056511292-del/sms-hub)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 
@@ -89,6 +90,9 @@ No extra packages required. Add this to your MCP config (issue a least-privilege
 ```
 
 Exposes 5 atomic tools: `list_phones`, `get_latest_messages`, `get_latest_code`, `wait_for_code`, and `ingest_sms`.
+
+#### Glama MCP Server Listing
+You can browse the tools and quality checks for SMS Hub on [Glama](https://glama.ai/mcp/servers/qw1056511292-del/sms-hub), or test it online using [MCP Inspector](https://glama.ai/mcp/inspector).
 
 ### 2. Playwright / E2E QA Automation
 
