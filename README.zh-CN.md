@@ -1,5 +1,7 @@
 # 📡 SMS Hub — 自托管多渠道按号码统一接码 & 团队 2FA 中枢
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-qw1056511292-del-sms-hub-260a349c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-qw1056511292-del-sms-hub-260a349c)
+
 [English](README.md) | 简体中文
 
 > **零第三方运行依赖 · SQLite 持久化 · 多租户按号码分权 · Slack/Discord/Telegram/飞书/钉钉/企微推送 · 原生 MCP Server · 内置单页 Web 控制台**
