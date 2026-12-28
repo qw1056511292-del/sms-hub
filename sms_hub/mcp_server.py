@@ -34,10 +34,17 @@ TOOLS: list[dict[str, Any]] = [
         "name": "list_phones",
         "description": "List all phone numbers authorized for the current SMS Hub token (across all channels).",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+        "annotations": {
+            "title": "List Authorized Phone Numbers",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "get_latest_messages",
-        "description": "Fetch recent SMS messages for a specific phone number (or across all authorized phones if omitted).",
+        "description": "Fetch recent full SMS messages for a specific phone number (or across all authorized phones if omitted). Use this to inspect raw message bodies instead of only the parsed OTP code.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -47,18 +54,32 @@ TOOLS: list[dict[str, Any]] = [
             },
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "Get Latest SMS Messages",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "get_latest_code",
-        "description": "Extract the most recent OTP verification code for a phone number.",
+        "description": "Extract only the most recent OTP verification code already received for a phone number (non-blocking). Use `wait_for_code` instead when waiting for a new incoming SMS, or `get_latest_messages` to read full SMS text.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "phone": {"type": "string", "description": "Target phone number (optional; searches all authorized phones if omitted)."},
-                "sender": {"type": "string", "description": "Optional sender or keyword filter."},
-                "pattern": {"type": "string", "description": "Optional custom regex pattern (first capture group is extracted)."},
+                "phone": {"type": "string", "description": "Target phone number in E.164 or local format (optional; searches all authorized phones if omitted)."},
+                "sender": {"type": "string", "description": "Optional sender name or keyword filter (e.g. OpenAI, Google)."},
+                "pattern": {"type": "string", "description": "Optional custom regex pattern where the first capture group is returned as the code."},
             },
             "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Get Latest OTP Code",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -76,6 +97,13 @@ TOOLS: list[dict[str, Any]] = [
             },
             "additionalProperties": False,
         },
+        "annotations": {
+            "title": "Wait for Incoming OTP Code",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "ingest_sms",
@@ -90,6 +118,13 @@ TOOLS: list[dict[str, Any]] = [
                 "provider": {"type": "string", "default": "push", "description": "Provider tag."},
             },
             "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Ingest SMS Message",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
 ]

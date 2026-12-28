@@ -7,6 +7,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 [![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-qw1056511292-del-sms-hub-260a349c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-qw1056511292-del-sms-hub-260a349c)
+[![M8ven Score](https://m8ven.ai/badge/mcp/qw1056511292-del-sms-hub-acw3mw?v=5f5f39a912cd17f97121bc0ee7ddb8cd)](https://m8ven.ai/mcp/qw1056511292-del-sms-hub-acw3mw?s=readme)
 
 
 English | [简体中文](README.zh-CN.md)

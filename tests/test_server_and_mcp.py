@@ -152,8 +152,13 @@ class ServerAndMcpIntegrationTest(unittest.TestCase):
 
         tools_resp = mcp.handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         assert tools_resp is not None
-        tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
+        tools = tools_resp["result"]["tools"]
+        tool_names = {t["name"] for t in tools}
         self.assertTrue({"list_phones", "get_latest_code", "wait_for_code", "ingest_sms"}.issubset(tool_names))
+        for tool in tools:
+            ann = tool.get("annotations") or {}
+            for key in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
+                self.assertIsInstance(ann.get(key), bool, f"{tool['name']} missing boolean {key}")
 
         wait_out: dict = {}
 
