@@ -24,7 +24,15 @@ Stop paying per-message Twilio bills or juggling fragile personal SMS forwarders
 | **Team 2FA Sharing** | One person holds the phone; no permissions or trail | **RBAC Tokens** (`admin` / `member` / `ingest`), per-phone & sender allowlists, full **Audit Log** |
 | **Missed Webhooks** | Push fails = OTP lost forever | **Persistent SQLite Inbox** fallback + async push to **Slack, Discord, Telegram (`copy_text` button), Feishu, DingTalk, WeCom, HMAC Webhooks** |
 | **Android Friction** | Sideloading APKs or background kills | Drop-in **`SmsForwarder`** webhook compatibility **AND** zero-APK **ADB bridge** (reads notifications/UI directly) |
-| **Playwright / AI Agents / n8n** | One-way push only; awkward glue code | Blocking **`GET /api/v1/phones/{phone}/wait`** + **stdio MCP Server** (`sms-hub-mcp`) + **n8n template** |
+| **Playwright / AI Agents / n8n** | One-way push only; awkward glue code | Blocking **`GET /api/v1/phones/{phone}/wait`** + **stdio MCP Server** (`sms-hub-mcp` with full boolean tool annotations) + **n8n template** |
+
+## What's New in v1.1
+
+- **⚡ Real-Time SSE Live Stream (`GET /api/v1/stream`)** — Zero-polling instant push into the Web Console (with RBAC phone & sender isolation and automatic polling fallback).
+- **🔥 Burn-After-Reading Share Links (`POST /api/v1/shares`, `GET /s/{slug}`)** — Share a single latest OTP code with a teammate via a temporary expiring / view-limited link (`max_views=1`, masked phone number) without ever exposing an API token.
+- **📊 Stats Dashboard & 24h Activity Chart (`GET /api/v1/stats`)** — Zero-CDN analytics in `/ui` showing total/24h/7d volume, OTP hit rate, top senders, and per-phone breakdown.
+- **🔎 Full-Text Search (`?q=`) & MCP Query Support** — Search across sender, message body, and extracted OTP code via REST and the `get_latest_messages` MCP tool.
+- **🧹 Privacy Retention & Message Deletion (`DELETE /api/v1/messages/{seq}`, `POST /api/v1/admin/messages/purge`, `SMS_RETENTION_DAYS`)** — Delete individual sensitive OTPs or auto-purge messages older than N days.
 
 > **Compliance Notice:** SMS Hub is designed strictly for managing **your own legally registered SIMs/numbers**, internal team 2FA collaboration, personal backup-phone aggregation, and authorized QA / E2E automation testing. It is not intended for bulk account registration, bypassing platform anti-fraud controls, or reading third-party messages.
 

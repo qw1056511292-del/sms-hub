@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import hmac
+import html
 import json
 import os
 import re
+import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +17,7 @@ from typing import Any
 
 from . import __version__
 from .db import AuthPrincipal, SmsHubDB
-from .extract import extract_code, normalize_e164, normalize_phone_key, sender_match
+from .extract import extract_code, mask_phone, normalize_e164, normalize_phone_key, sender_match
 from .notifiers import dispatch_notifications_async, send_single_notification
 from .providers.smsforwarder import parse_smsforwarder_payload
 from .providers.storytrain import DEFAULT_HOST, StorytrainClient, StorytrainError
@@ -27,9 +29,103 @@ _UNSET: Any = object()
 _PHONE_ROUTE_RE = re.compile(
     r"^/api/v1/phones/([^/]+)(?:/(messages|code|wait|ingest))?$"
 )
+_MSG_ID_RE = re.compile(r"^/api/v1/messages/(\d+)$")
+_SHARE_ID_RE = re.compile(r"^/api/v1/shares/(\d+)$")
+_SHARE_PUBLIC_RE = re.compile(r"^/s/([A-Za-z0-9_-]{8,64})$")
 _TOKEN_ID_RE = re.compile(r"^/api/v1/tokens/(\d+)$")
 _NOTIFIER_ROUTE_RE = re.compile(r"^/api/v1/notifiers/(\d+)(?:/(test))?$")
 _SMSFWD_ROUTE_RE = re.compile(r"^/webhook/smsforwarder(?:/([^/]+))?$")
+
+
+def _render_share_html(
+    status: str,
+    share: dict[str, Any] | None = None,
+    message: dict[str, Any] | None = None,
+) -> bytes:
+    """Render a minimal, zero-dependency, XSS-safe one-time OTP share page."""
+    if status == "ok" and share and message:
+        title = html.escape(share.get("label") or "Shared Verification Code")
+        phone = html.escape(mask_phone(share.get("phone", "")))
+        sender = html.escape(message.get("sender", ""))
+        content = html.escape(message.get("content", ""))
+        code = html.escape(message.get("code") or "")
+        rem_views = share.get("remaining_views")
+        rem_txt = f"{rem_views} view(s) left" if rem_views is not None else "Unlimited views"
+        rem_sec = int(share.get("remaining_seconds") or 0)
+        mins, secs = divmod(rem_sec, 60)
+        ttl_txt = f"{mins}m {secs}s left" if mins else f"{secs}s left"
+        code_block = (
+            f'<div class="otp">{code}</div>'
+            f'<button onclick="navigator.clipboard.writeText(\'{code}\').then(()=>this.textContent=\'Copied!\')">Copy Code</button>'
+            if code
+            else '<div class="muted">No numeric OTP detected in the latest SMS.</div>'
+        )
+        body = f"""
+        <div class="badge green">ACTIVE · {html.escape(rem_txt)} · {html.escape(ttl_txt)}</div>
+        <h1>{title}</h1>
+        <div class="meta">{phone} · Sender: {sender}</div>
+        {code_block}
+        <pre class="body">{content}</pre>
+        <p class="foot">Powered by SMS Hub · Self-hosted OTP sharing (no API token exposed)</p>
+        """
+    elif status == "ok" and share:
+        title = html.escape(share.get("label") or "Shared Verification Code")
+        phone = html.escape(mask_phone(share.get("phone", "")))
+        rem_views = share.get("remaining_views")
+        rem_txt = f"{rem_views} view(s) left" if rem_views is not None else "Unlimited views"
+        body = f"""
+        <div class="badge amber">WAITING · {html.escape(rem_txt)}</div>
+        <h1>{title}</h1>
+        <div class="meta">{phone}</div>
+        <p class="muted">No matching SMS received yet. Refresh this page once the message arrives.</p>
+        <button onclick="location.reload()">Refresh</button>
+        """
+    elif status == "exhausted":
+        body = """
+        <div class="badge red">BURNED</div>
+        <h1>Share Link Already Used</h1>
+        <p class="muted">This one-time verification link has reached its view limit and is no longer accessible.</p>
+        """
+    elif status == "expired":
+        body = """
+        <div class="badge red">EXPIRED</div>
+        <h1>Share Link Expired</h1>
+        <p class="muted">This temporary verification link has passed its expiration time.</p>
+        """
+    else:
+        body = """
+        <div class="badge red">NOT FOUND</div>
+        <h1>Invalid Share Link</h1>
+        <p class="muted">This link does not exist or has been revoked.</p>
+        """
+
+    doc = f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex,nofollow" />
+  <title>SMS Hub · Shared OTP</title>
+  <style>
+    body {{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:#0b1020; color:#e6ecf8; display:flex; min-height:100vh; align-items:center; justify-content:center; padding:20px; }}
+    .card {{ width:100%; max-width:440px; background:#121931; border:1px solid #25335c; border-radius:16px; padding:28px; text-align:center; box-shadow:0 20px 50px rgba(0,0,0,0.45); }}
+    h1 {{ margin:14px 0 8px; font-size:20px; }}
+    .meta {{ color:#8ea0c8; font-size:13px; margin-bottom:18px; }}
+    .otp {{ font-family:ui-monospace,Menlo,monospace; font-size:38px; font-weight:700; letter-spacing:5px; color:#93c5fd; background:rgba(79,140,255,0.14); border:1px dashed rgba(79,140,255,0.45); border-radius:12px; padding:12px 16px; margin-bottom:14px; }}
+    button {{ background:#4f8cff; color:#fff; border:none; border-radius:10px; padding:10px 20px; font-size:14px; font-weight:600; cursor:pointer; }}
+    button:hover {{ background:#3b78eb; }}
+    .body {{ text-align:left; white-space:pre-wrap; word-break:break-word; font-family:inherit; font-size:13px; color:#cbd5e1; background:#0b1020; border:1px solid #25335c; border-radius:10px; padding:12px; margin:18px 0 10px; }}
+    .badge {{ display:inline-block; font-size:11px; font-weight:600; padding:3px 10px; border-radius:999px; border:1px solid transparent; }}
+    .badge.green {{ background:rgba(34,197,94,0.14); color:#86efac; border-color:rgba(34,197,94,0.35); }}
+    .badge.amber {{ background:rgba(245,158,11,0.14); color:#fcd34d; border-color:rgba(245,158,11,0.35); }}
+    .badge.red {{ background:rgba(239,68,68,0.14); color:#fca5a5; border-color:rgba(239,68,68,0.35); }}
+    .muted {{ color:#8ea0c8; font-size:13px; }}
+    .foot {{ color:#64748b; font-size:11px; margin:14px 0 0; }}
+  </style>
+</head>
+<body><div class="card">{body}</div></body>
+</html>"""
+    return doc.encode("utf-8")
 
 
 class AppConfig:
@@ -43,6 +139,7 @@ class AppConfig:
         initial_phones: list[dict[str, Any]] | None = None,
         storytrain_client: Any = _UNSET,
         storytrain_username: str | None = None,
+        retention_days: float | None = None,
     ) -> None:
         file_conf: dict[str, Any] = {}
         if CRED_PATH.exists():
@@ -81,6 +178,16 @@ class AppConfig:
             phones_seed.append({"phone": legacy_default, "provider": "storytrain"})
 
         self.db = SmsHubDB(self.data_dir, initial_phones=phones_seed)
+        if retention_days is not None:
+            self.retention_days = float(retention_days)
+        else:
+            try:
+                self.retention_days = float(os.environ.get("SMS_RETENTION_DAYS", "0") or 0)
+            except ValueError:
+                self.retention_days = 0.0
+        self._stop_retention = threading.Event()
+        if self.retention_days > 0:
+            self._start_retention_worker()
 
         if storytrain_client is not _UNSET:
             self.storytrain: StorytrainClient | None = storytrain_client
@@ -118,18 +225,33 @@ class AppConfig:
             if is_new:
                 dispatch_notifications_async(self.db, rec)
 
+    def _start_retention_worker(self) -> None:
+        def _loop() -> None:
+            while not self._stop_retention.wait(3600):
+                try:
+                    self.db.purge_messages(self.retention_days)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        threading.Thread(target=_loop, daemon=True, name="sms-hub-retention").start()
+
+    def close(self) -> None:
+        self._stop_retention.set()
+        self.db.close()
+
     def fetch_phone_messages(
         self,
         phone: str,
         limit: int = 20,
         sender: str | None = None,
+        q: str | None = None,
         principal: AuthPrincipal | None = None,
         sync_upstream: bool = True,
     ) -> list[dict[str, Any]]:
         if sync_upstream:
             self._sync_storytrain_phone(phone, limit=min(limit, 20))
         return self.db.list_messages(
-            phone=phone, limit=limit, sender=sender, principal=principal
+            phone=phone, limit=limit, sender=sender, q=q, principal=principal
         )
 
     def wait_phone_code(
@@ -298,6 +420,43 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                 )
                 return
 
+            # 临时分享取码链接：GET /s/{slug}（无需 API Token，靠随机 slug + TTL + 次数限制保护）
+            sp = _SHARE_PUBLIC_RE.match(path)
+            if sp:
+                slug = sp.group(1)
+                want_json = (
+                    (qs.get("format") or [""])[0].lower() == "json"
+                    or "application/json" in self.headers.get("Accept", "")
+                    and "text/html" not in self.headers.get("Accept", "")
+                )
+                share, status = cfg.db.consume_share_link(slug)
+                if status != "ok" or not share:
+                    code = 404 if status == "not_found" else 410
+                    if want_json:
+                        self._json(code, {"ok": False, "status": status})
+                    else:
+                        self._html(code, _render_share_html(status, share=share))
+                    return
+                msgs = cfg.db.list_messages(
+                    phone=share["phone"],
+                    limit=1,
+                    sender=share.get("sender_filter") or None,
+                )
+                latest = msgs[0] if msgs else None
+                cfg.db.record_audit(
+                    "share-link",
+                    "share",
+                    "view_share",
+                    phone=share["phone"],
+                    detail=f"slug={slug[:6]}... views={share['view_count']}/{share['max_views']}",
+                    remote_ip=self._client_ip(),
+                )
+                if want_json:
+                    self._json(200, {"ok": True, "status": "ok", "share": share, "message": latest})
+                else:
+                    self._html(200, _render_share_html("ok", share=share, message=latest))
+                return
+
             principal = self._authenticate(qs)
             if not principal:
                 self._json(401, {"error": "unauthorized"})
@@ -321,6 +480,72 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                         self._json(403, {"error": "forbidden"})
                         return
                     self._json(200, {"phones": cfg.db.list_phones(principal=principal)})
+                    return
+
+                if path == "/api/v1/stats":
+                    if principal.role == "ingest":
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    self._json(200, cfg.db.get_stats(principal=principal))
+                    return
+
+                if path == "/api/v1/shares":
+                    if principal.role == "ingest":
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    self._json(200, {"shares": cfg.db.list_share_links(principal=principal)})
+                    return
+
+                # 实时 SSE 短信流：GET /api/v1/stream[?after_seq=N&max_events=M&token=...]
+                if path == "/api/v1/stream":
+                    if principal.role == "ingest":
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    after_seq_raw = (qs.get("after_seq") or [None])[0]
+                    cursor = (
+                        int(after_seq_raw)
+                        if after_seq_raw is not None and after_seq_raw.isdigit()
+                        else cfg.db.latest_seq()
+                    )
+                    max_events_raw = (qs.get("max_events") or ["0"])[0]
+                    max_events = int(max_events_raw) if max_events_raw.isdigit() else 0
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-cache")
+                    self.send_header("Connection", "keep-alive")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.end_headers()
+                    sent = 0
+                    try:
+                        ready = json.dumps({"seq": cursor}, ensure_ascii=False)
+                        self.wfile.write(f"event: ready\ndata: {ready}\n\n".encode("utf-8"))
+                        self.wfile.flush()
+                        while True:
+                            new_msgs = cfg.db.wait_after_seq(cursor, timeout=15.0)
+                            if not new_msgs:
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                                continue
+                            for item in new_msgs:
+                                cursor = max(cursor, int(item["seq"]))
+                                if not principal.can_access_phone(item["phone"], item["local_number"]):
+                                    continue
+                                if not principal.can_view_sender(item["sender"], item["content"]):
+                                    continue
+                                data_str = json.dumps(item, ensure_ascii=False)
+                                self.wfile.write(
+                                    f"id: {item['seq']}\nevent: message\ndata: {data_str}\n\n".encode("utf-8")
+                                )
+                                self.wfile.flush()
+                                sent += 1
+                                if max_events > 0 and sent >= max_events:
+                                    self.close_connection = True
+                                    return
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        self.close_connection = True
+                        return
+                    self.close_connection = True
                     return
 
                 # 管理员接口：多租户令牌 / 机器人推送 / 审计日志
@@ -369,11 +594,13 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                     if action == "messages":
                         limit = max(1, min(int((qs.get("limit") or ["20"])[0]), 200))
                         sender = (qs.get("sender") or [None])[0]
+                        q = (qs.get("q") or [None])[0]
                         sync = (qs.get("sync") or ["1"])[0].lower() not in ("0", "false")
                         items = cfg.fetch_phone_messages(
                             phone_arg,
                             limit=limit,
                             sender=sender,
+                            q=q,
                             principal=principal,
                             sync_upstream=sync,
                         )
@@ -451,12 +678,18 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                     phone_q = (qs.get("phone") or [""])[0].strip()
                     limit = max(1, min(int((qs.get("limit") or ["20"])[0]), 200))
                     sender = (qs.get("sender") or [None])[0]
+                    q = (qs.get("q") or [None])[0]
                     sync = (qs.get("sync") or ["1"])[0].lower() not in ("0", "false")
                     if phone_q:
                         if not self._require_read_phone(principal, phone_q):
                             return
                         items = cfg.fetch_phone_messages(
-                            phone_q, limit=limit, sender=sender, principal=principal, sync_upstream=sync
+                            phone_q,
+                            limit=limit,
+                            sender=sender,
+                            q=q,
+                            principal=principal,
+                            sync_upstream=sync,
                         )
                     else:
                         if sync:
@@ -466,7 +699,9 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                                         cfg._sync_storytrain_phone(p["phone"], limit=10)
                                     except StorytrainError:
                                         pass
-                        items = cfg.db.list_messages(limit=limit, sender=sender, principal=principal)
+                        items = cfg.db.list_messages(
+                            limit=limit, sender=sender, q=q, principal=principal
+                        )
                     self._json(200, {"messages": items})
                     return
 
@@ -696,6 +931,55 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                     self._json(200, {"ok": True, "notifier": n})
                     return
 
+                # 6b) 创建临时分享取码链接（admin 或被授权号码的 member）
+                if path == "/api/v1/shares":
+                    if principal.role == "ingest":
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    body = self._read_json_body()
+                    if body is None:
+                        return
+                    target_phone = str(body.get("phone") or "").strip()
+                    if not target_phone:
+                        self._json(400, {"error": "phone is required"})
+                        return
+                    if not self._require_read_phone(principal, target_phone):
+                        return
+                    share = cfg.db.create_share_link(
+                        phone=target_phone,
+                        created_by=principal.name,
+                        ttl_seconds=int(body.get("ttl_seconds", 600)),
+                        max_views=int(body.get("max_views", 1)),
+                        sender_filter=str(body.get("sender_filter") or ""),
+                        label=str(body.get("label") or ""),
+                    )
+                    cfg.db.record_audit(
+                        principal.name, principal.role, "create_share",
+                        phone=share["phone"],
+                        detail=f"ttl={body.get('ttl_seconds', 600)}s max_views={share['max_views']}",
+                        remote_ip=self._client_ip(),
+                    )
+                    self._json(200, {"ok": True, "share": share})
+                    return
+
+                # 6c) 批量清理过期短信（仅 admin）
+                if path == "/api/v1/admin/messages/purge":
+                    if not principal.is_admin:
+                        self._json(403, {"error": "admin role required"})
+                        return
+                    body = self._read_json_body()
+                    if body is None:
+                        return
+                    days = float(body.get("older_than_days", 30))
+                    deleted = cfg.db.purge_messages(days)
+                    cfg.db.record_audit(
+                        principal.name, principal.role, "purge_messages",
+                        detail=f"older_than_days={days} deleted={deleted}",
+                        remote_ip=self._client_ip(),
+                    )
+                    self._json(200, {"ok": True, "deleted": deleted, "older_than_days": days})
+                    return
+
                 # 7) 测试某条推送规则（仅 admin）
                 nm = _NOTIFIER_ROUTE_RE.match(path)
                 if nm and nm.group(2) == "test":
@@ -737,8 +1021,34 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
             if not principal:
                 self._json(401, {"error": "unauthorized"})
                 return
+
+            # member 也可以撤销自己有权访问的分享链接
+            sm = _SHARE_ID_RE.match(path)
+            if sm and principal.role != "ingest":
+                sid = int(sm.group(1))
+                deleted = cfg.db.revoke_share_link(sid, principal=principal)
+                if deleted:
+                    cfg.db.record_audit(
+                        principal.name, principal.role, "revoke_share",
+                        detail=f"share_id={sid}", remote_ip=self._client_ip(),
+                    )
+                self._json(200 if deleted else 404, {"ok": deleted})
+                return
+
             if not principal.is_admin:
                 self._json(403, {"error": "admin role required"})
+                return
+
+            mm = _MSG_ID_RE.match(path)
+            if mm:
+                seq = int(mm.group(1))
+                deleted = cfg.db.delete_message(seq)
+                if deleted:
+                    cfg.db.record_audit(
+                        principal.name, principal.role, "delete_message",
+                        detail=f"seq={seq}", remote_ip=self._client_ip(),
+                    )
+                self._json(200 if deleted else 404, {"ok": deleted})
                 return
 
             tm = _TOKEN_ID_RE.match(path)
@@ -811,7 +1121,7 @@ def main(argv: list[str] | None = None) -> int:
         print("\nStopped")
     finally:
         httpd.server_close()
-        cfg.db.close()
+        cfg.close()
     return 0
 
 

@@ -101,6 +101,15 @@
     }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
     .muted { color: var(--muted); font-size: 12px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+    .kpi .val { font-size: 26px; font-weight: 700; color: #fff; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .chart-bars { display: flex; align-items: flex-end; gap: 4px; height: 110px; padding-top: 10px; }
+    .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; justify-content: flex-end; }
+    .bar { width: 100%; min-height: 3px; background: linear-gradient(180deg, #60a5fa, #3b82f6); border-radius: 4px 4px 0 0; opacity: 0.9; }
+    .bar.zero { background: var(--border); opacity: 0.45; }
+    .bar-lbl { font-size: 9px; color: var(--muted); }
+    .stats-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
     .secret-box {
       background: rgba(34, 197, 94, 0.1); border: 1px solid rgba(34, 197, 94, 0.4);
       padding: 12px; border-radius: 10px; margin-bottom: 14px; word-break: break-all;
@@ -111,7 +120,8 @@
   <header>
     <div class="brand">
       <span>📡 SMS Hub</span>
-      <span class="badge">v1.0</span>
+      <span class="badge">v1.1</span>
+      <span id="live-badge" class="badge hidden">⚪ 轮询</span>
       <span id="whoami-badge" class="badge green hidden"></span>
     </div>
     <div style="display:flex;gap:8px;align-items:center;">
@@ -135,6 +145,8 @@
   <div id="app-view" class="container hidden">
     <div class="tabs">
       <button class="tab-btn active" data-tab="inbox" onclick="switchTab('inbox')">实时短信箱</button>
+      <button class="tab-btn" data-tab="shares" onclick="switchTab('shares')">临时分享</button>
+      <button class="tab-btn" data-tab="stats" onclick="switchTab('stats')">数据统计</button>
       <button class="tab-btn" data-tab="phones" onclick="switchTab('phones')">号码路由表</button>
       <button class="tab-btn admin-only hidden" data-tab="notifiers" onclick="switchTab('notifiers')">机器人推送</button>
       <button class="tab-btn admin-only hidden" data-tab="tokens" onclick="switchTab('tokens')">团队分权 Token</button>
@@ -148,13 +160,87 @@
           <select id="filter-phone" onchange="loadMessages()">
             <option value="">全部授权号码</option>
           </select>
-          <input id="filter-sender" placeholder="按发送方/关键词过滤 (如 OpenAI)" oninput="debounceLoadMessages()" />
+          <input id="filter-sender" placeholder="发送方 (如 OpenAI)" oninput="debounceLoadMessages()" />
+          <input id="filter-q" placeholder="搜索正文 / 验证码" oninput="debounceLoadMessages()" />
           <label class="muted" style="display:flex;align-items:center;gap:5px;cursor:pointer;">
-            <input id="auto-refresh" type="checkbox" checked onchange="toggleAutoRefresh()" /> 自动刷新(4s)
+            <input id="auto-refresh" type="checkbox" checked onchange="toggleAutoRefresh()" /> 实时推送/轮询
           </label>
           <button class="ghost" onclick="loadMessages(true)">同步上游并刷新</button>
         </div>
         <div id="messages-list"></div>
+      </div>
+    </section>
+
+    <!-- 临时分享链接（阅后即焚 / 定时过期） -->
+    <section id="tab-shares" class="hidden">
+      <div id="new-share-banner" class="secret-box hidden"></div>
+      <div class="card">
+        <h3 style="margin:0 0 10px;">生成一次性 / 定时过期取码链接</h3>
+        <p class="muted" style="margin:0 0 12px;">把受限链接发给同事或测试同学，对方只需打开链接即可看到最新验证码，无需暴露 API Token。</p>
+        <div class="grid-form">
+          <select id="s-phone"></select>
+          <input id="s-label" placeholder="备注 (如 同事临时登录测试)" />
+          <input id="s-sender" placeholder="限定发送方 (可选，如 OpenAI)" />
+          <select id="s-ttl">
+            <option value="300">5 分钟后过期</option>
+            <option value="600" selected>10 分钟后过期</option>
+            <option value="1800">30 分钟后过期</option>
+            <option value="3600">1 小时后过期</option>
+            <option value="86400">24 小时后过期</option>
+          </select>
+          <select id="s-maxviews">
+            <option value="1" selected>阅后即焚 (仅 1 次查看)</option>
+            <option value="3">最多 3 次查看</option>
+            <option value="10">最多 10 次查看</option>
+            <option value="0">有效期内不限次数</option>
+          </select>
+        </div>
+        <button onclick="createShare()">创建分享链接</button>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>备注 / 号码</th><th>发送方过滤</th><th>已查看</th><th>剩余时间</th><th>状态</th><th>操作</th></tr>
+          </thead>
+          <tbody id="shares-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 数据统计 & 隐私清理 -->
+    <section id="tab-stats" class="hidden">
+      <div class="kpi-grid">
+        <div class="kpi"><div class="muted">总缓存短信</div><div id="st-total" class="val">-</div></div>
+        <div class="kpi"><div class="muted">近 24 小时</div><div id="st-24h" class="val">-</div></div>
+        <div class="kpi"><div class="muted">近 7 天</div><div id="st-7d" class="val">-</div></div>
+        <div class="kpi"><div class="muted">验证码提取率</div><div id="st-rate" class="val">-</div></div>
+        <div class="kpi"><div class="muted">活跃分享链接</div><div id="st-shares" class="val">-</div></div>
+      </div>
+      <div class="card">
+        <div class="toolbar" style="justify-content:space-between;margin-bottom:6px;">
+          <h3 style="margin:0;">近 24 小时短信量分布</h3>
+          <button class="ghost" onclick="loadStats()">刷新统计</button>
+        </div>
+        <div id="st-chart" class="chart-bars"></div>
+      </div>
+      <div class="stats-two">
+        <div class="card">
+          <h3 style="margin:0 0 10px;">Top 发送方</h3>
+          <table><thead><tr><th>发送方</th><th>短信数</th></tr></thead><tbody id="st-senders"></tbody></table>
+        </div>
+        <div class="card">
+          <h3 style="margin:0 0 10px;">各号码分布</h3>
+          <table><thead><tr><th>号码</th><th>短信数</th></tr></thead><tbody id="st-phones"></tbody></table>
+        </div>
+      </div>
+      <div class="card admin-only hidden">
+        <h3 style="margin:0 0 8px;">隐私留存清理</h3>
+        <div class="toolbar" style="margin-bottom:0;">
+          <span class="muted">删除早于</span>
+          <input id="purge-days" type="number" min="0" value="30" style="width:90px;" />
+          <span class="muted">天的短信记录（填 0 表示清空全部）</span>
+          <button class="danger" onclick="purgeMessages()">立即清理</button>
+        </div>
       </div>
     </section>
 
@@ -279,6 +365,7 @@
     let WHOAMI = null;
     let refreshTimer = null;
     let debounceTimer = null;
+    let eventSource = null;
 
     function showToast(msg) {
       const el = document.getElementById("toast");
@@ -327,16 +414,53 @@
       }
     }
 
+    function disconnectSSE() {
+      if (eventSource) { eventSource.close(); eventSource = null; }
+      const lb = document.getElementById("live-badge");
+      if (lb) { lb.textContent = "⚪ 轮询"; lb.className = "badge"; }
+    }
+
+    function connectSSE() {
+      disconnectSSE();
+      if (!TOKEN || typeof EventSource === "undefined") return;
+      const lb = document.getElementById("live-badge");
+      lb.classList.remove("hidden");
+      try {
+        const es = new EventSource(`${API_BASE}/api/v1/stream?token=${encodeURIComponent(TOKEN)}`);
+        es.addEventListener("ready", () => {
+          lb.textContent = "🟢 Live";
+          lb.className = "badge green";
+        });
+        es.addEventListener("message", (ev) => {
+          try {
+            const m = JSON.parse(ev.data);
+            showToast(`新短信 ${m.phone}: ${m.code || m.sender}`);
+            loadMessages(false);
+            if (!document.getElementById("tab-stats").classList.contains("hidden")) loadStats();
+          } catch {}
+        });
+        es.onerror = () => {
+          lb.textContent = "⚪ 重连中";
+          lb.className = "badge amber";
+        };
+        eventSource = es;
+      } catch {
+        disconnectSSE();
+      }
+    }
+
     function logout() {
       localStorage.removeItem("sms_hub_token");
       TOKEN = "";
       WHOAMI = null;
       clearInterval(refreshTimer);
+      disconnectSSE();
       document.getElementById("app-view").classList.add("hidden");
       document.getElementById("login-view").classList.remove("hidden");
       document.getElementById("btn-logout").classList.add("hidden");
       document.getElementById("btn-refresh").classList.add("hidden");
       document.getElementById("whoami-badge").classList.add("hidden");
+      document.getElementById("live-badge").classList.add("hidden");
     }
 
     async function initApp() {
@@ -359,9 +483,11 @@
 
     function switchTab(name) {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-      ["inbox", "phones", "notifiers", "tokens", "audit"].forEach(t => {
+      ["inbox", "shares", "stats", "phones", "notifiers", "tokens", "audit"].forEach(t => {
         document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
       });
+      if (name === "shares") loadShares();
+      if (name === "stats") loadStats();
       if (name === "notifiers") loadNotifiers();
       if (name === "tokens") loadTokens();
       if (name === "audit") loadAudit();
@@ -379,7 +505,10 @@
     function toggleAutoRefresh() {
       clearInterval(refreshTimer);
       if (document.getElementById("auto-refresh").checked) {
-        refreshTimer = setInterval(() => loadMessages(false), 4000);
+        connectSSE();
+        refreshTimer = setInterval(() => loadMessages(false), 15000);
+      } else {
+        disconnectSSE();
       }
     }
 
@@ -396,6 +525,15 @@
         p => `<option value="${esc(p.phone)}">${esc(p.phone)} · ${esc(p.label || p.country || p.provider)}</option>`
       ).join("");
       sel.value = cur;
+
+      const ssel = document.getElementById("s-phone");
+      if (ssel) {
+        const scur = ssel.value;
+        ssel.innerHTML = data.phones.map(
+          p => `<option value="${esc(p.phone)}">${esc(p.phone)} · ${esc(p.label || p.country || p.provider)}</option>`
+        ).join("");
+        if (scur) ssel.value = scur;
+      }
 
       const tbody = document.getElementById("phones-tbody");
       tbody.innerHTML = data.phones.map(p => `
@@ -415,15 +553,18 @@
     async function loadMessages(syncUpstream = false) {
       const phone = document.getElementById("filter-phone").value;
       const sender = document.getElementById("filter-sender").value.trim();
+      const q = document.getElementById("filter-q").value.trim();
       const params = new URLSearchParams({ limit: "30", sync: syncUpstream ? "1" : "0" });
       if (phone) params.set("phone", phone);
       if (sender) params.set("sender", sender);
+      if (q) params.set("q", q);
       const data = await api("/api/v1/messages?" + params.toString());
       const box = document.getElementById("messages-list");
       if (!data.messages.length) {
         box.innerHTML = '<div class="muted" style="padding:20px;text-align:center;">暂无短信记录</div>';
         return;
       }
+      const isAdmin = WHOAMI && WHOAMI.role === "admin";
       box.innerHTML = data.messages.map(m => `
         <div class="msg-item">
           <div>
@@ -437,10 +578,113 @@
           </div>
           <div class="otp-box">
             ${m.code ? `<div class="otp-code">${esc(m.code)}</div>
-            <button onclick="copyText('${esc(m.code)}')">复制验证码</button>` : '<span class="muted">无数字码</span>'}
+            <div style="display:flex;gap:6px;">
+              <button onclick="copyText('${esc(m.code)}')">复制验证码</button>
+              ${isAdmin ? `<button class="danger" onclick="deleteMessage(${m.seq})">删</button>` : ''}
+            </div>` : `<div style="display:flex;gap:6px;align-items:center;"><span class="muted">无数字码</span>${isAdmin ? `<button class="danger" onclick="deleteMessage(${m.seq})">删</button>` : ''}</div>`}
           </div>
         </div>
       `).join("");
+    }
+
+    async function deleteMessage(seq) {
+      if (!confirm("确认永久删除这条短信？")) return;
+      await api(`/api/v1/messages/${seq}`, { method: "DELETE" });
+      showToast("短信已删除");
+      await loadMessages(false);
+    }
+
+    function shareUrl(slug) {
+      return `${window.location.origin}${API_BASE}/s/${slug}`;
+    }
+
+    async function loadShares() {
+      const data = await api("/api/v1/shares");
+      document.getElementById("shares-tbody").innerHTML = data.shares.map(s => {
+        const badgeCls = s.status === "active" ? "green" : "red";
+        const mins = Math.floor((s.remaining_seconds || 0) / 60);
+        const rem = s.status === "active" ? (mins > 0 ? `${mins} 分钟` : `${s.remaining_seconds} 秒`) : "-";
+        const vTxt = `${s.view_count} / ${s.max_views > 0 ? s.max_views : "∞"}`;
+        const url = shareUrl(s.slug);
+        return `
+          <tr>
+            <td><b>${esc(s.label || "临时分享")}</b><br/><span class="mono muted">${esc(s.phone)}</span></td>
+            <td>${esc(s.sender_filter || "全部")}</td>
+            <td class="mono">${vTxt}</td>
+            <td class="muted">${rem}</td>
+            <td><span class="badge ${badgeCls}">${esc(s.status)}</span></td>
+            <td style="display:flex;gap:6px;">
+              ${s.status === "active" ? `<button class="ghost" onclick="copyText('${esc(url)}')">复制链接</button>` : ''}
+              <button class="danger" onclick="revokeShare(${s.id})">撤销</button>
+            </td>
+          </tr>
+        `;
+      }).join("") || '<tr><td colspan="6" class="muted">暂无分享链接</td></tr>';
+    }
+
+    async function createShare() {
+      try {
+        const res = await api("/api/v1/shares", {
+          method: "POST",
+          body: {
+            phone: document.getElementById("s-phone").value,
+            label: document.getElementById("s-label").value.trim(),
+            sender_filter: document.getElementById("s-sender").value.trim(),
+            ttl_seconds: parseInt(document.getElementById("s-ttl").value, 10),
+            max_views: parseInt(document.getElementById("s-maxviews").value, 10),
+          },
+        });
+        const url = shareUrl(res.share.slug);
+        const banner = document.getElementById("new-share-banner");
+        banner.innerHTML = `<b>临时分享链接已生成：</b><br/><span class="mono">${esc(url)}</span> <button style="margin-left:8px;" onclick="copyText('${esc(url)}')">复制链接</button>`;
+        banner.classList.remove("hidden");
+        document.getElementById("s-label").value = "";
+        await loadShares();
+      } catch (e) { showToast("失败: " + e.message); }
+    }
+
+    async function revokeShare(id) {
+      await api(`/api/v1/shares/${id}`, { method: "DELETE" });
+      showToast("分享链接已撤销");
+      await loadShares();
+    }
+
+    async function loadStats() {
+      const s = await api("/api/v1/stats");
+      document.getElementById("st-total").textContent = s.total_messages;
+      document.getElementById("st-24h").textContent = s.last_24h;
+      document.getElementById("st-7d").textContent = s.last_7d;
+      document.getElementById("st-rate").textContent = Math.round((s.otp_rate || 0) * 100) + "%";
+      document.getElementById("st-shares").textContent = s.active_shares;
+
+      const maxH = Math.max(1, ...(s.hourly_24h || []).map(x => x.count));
+      document.getElementById("st-chart").innerHTML = (s.hourly_24h || []).map((pt, idx) => {
+        const pct = Math.round((pt.count / maxH) * 100);
+        const d = new Date(pt.hour_ts * 1000);
+        const lbl = idx % 3 === 0 ? String(d.getHours()).padStart(2, "0") : "";
+        return `<div class="bar-col" title="${d.toLocaleString('zh-CN')}: ${pt.count} 条"><div class="bar ${pt.count ? '' : 'zero'}" style="height:${pt.count ? Math.max(8, pct) : 4}%"></div><span class="bar-lbl">${lbl}</span></div>`;
+      }).join("");
+
+      document.getElementById("st-senders").innerHTML = (s.top_senders || []).map(
+        x => `<tr><td>${esc(x.sender)}</td><td class="mono">${x.count}</td></tr>`
+      ).join("") || '<tr><td colspan="2" class="muted">暂无数据</td></tr>';
+
+      document.getElementById("st-phones").innerHTML = (s.by_phone || []).map(
+        x => `<tr><td class="mono">${esc(x.phone)}</td><td class="mono">${x.count}</td></tr>`
+      ).join("") || '<tr><td colspan="2" class="muted">暂无数据</td></tr>';
+    }
+
+    async function purgeMessages() {
+      const days = parseFloat(document.getElementById("purge-days").value);
+      if (isNaN(days) || days < 0) return;
+      if (!confirm(`确认删除早于 ${days} 天的所有短信记录？此操作不可撤销。`)) return;
+      const res = await api("/api/v1/admin/messages/purge", {
+        method: "POST",
+        body: { older_than_days: days },
+      });
+      showToast(`已清理 ${res.deleted} 条短信`);
+      await loadStats();
+      await loadMessages(false);
     }
 
     async function copyText(txt) {

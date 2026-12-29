@@ -168,6 +168,22 @@ class SmsHubDB:
                 );
                 CREATE INDEX IF NOT EXISTS idx_audit_ts
                     ON audit_logs(id DESC);
+
+                CREATE TABLE IF NOT EXISTS share_links (
+                    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                    slug          TEXT NOT NULL UNIQUE,
+                    local_number  TEXT NOT NULL,
+                    phone         TEXT NOT NULL,
+                    sender_filter TEXT NOT NULL DEFAULT '',
+                    label         TEXT NOT NULL DEFAULT '',
+                    created_by    TEXT NOT NULL DEFAULT '',
+                    max_views     INTEGER NOT NULL DEFAULT 1,
+                    view_count    INTEGER NOT NULL DEFAULT 0,
+                    expires_at    REAL NOT NULL,
+                    created_at    REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_share_slug
+                    ON share_links(slug);
                 """
             )
             self._conn.commit()
@@ -425,9 +441,10 @@ class SmsHubDB:
         phone: str | None = None,
         limit: int = 20,
         sender: str | None = None,
+        q: str | None = None,
         principal: AuthPrincipal | None = None,
     ) -> list[dict[str, Any]]:
-        fetch_cap = max(limit * 4, 100)
+        fetch_cap = max(limit * 4, 200 if q else 100)
         with self._lock:
             if phone:
                 key = self.resolve_local_key(phone)
@@ -440,6 +457,7 @@ class SmsHubDB:
                     "SELECT * FROM messages ORDER BY id DESC LIMIT ?", (fetch_cap,)
                 ).fetchall()
 
+        q_low = (q or "").strip().lower()
         out: list[dict[str, Any]] = []
         for r in rows:
             item = self._msg_row_to_dict(r)
@@ -450,10 +468,55 @@ class SmsHubDB:
                     continue
             if sender and not sender_match(sender, item["sender"], item["content"]):
                 continue
+            if q_low:
+                haystack = " ".join(
+                    (
+                        item.get("sender") or "",
+                        item.get("content") or "",
+                        item.get("code") or "",
+                        item.get("phone") or "",
+                    )
+                ).lower()
+                if q_low not in haystack:
+                    continue
             out.append(item)
             if len(out) >= limit:
                 break
         return out
+
+    def wait_after_seq(
+        self, after_seq: int, timeout: float = 15.0
+    ) -> list[dict[str, Any]]:
+        """Block up to timeout seconds until messages with id > after_seq arrive (for SSE)."""
+        deadline = time.monotonic() + max(0.2, min(timeout, 30.0))
+        with self._cond:
+            while True:
+                rows = self._conn.execute(
+                    "SELECT * FROM messages WHERE id > ? ORDER BY id ASC LIMIT 50",
+                    (int(after_seq),),
+                ).fetchall()
+                if rows:
+                    return [self._msg_row_to_dict(r) for r in rows]
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return []
+                self._cond.wait(timeout=min(remaining, 2.0))
+
+    def delete_message(self, seq: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM messages WHERE id = ?", (int(seq),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def purge_messages(self, older_than_days: float) -> int:
+        days = float(older_than_days)
+        if days < 0:
+            raise ValueError("older_than_days must be >= 0")
+        cutoff = time.time() - days * 86400.0
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM messages WHERE received_at < ?", (cutoff,))
+            self._conn.commit()
+            return int(cur.rowcount or 0)
 
     def wait_pushed(
         self,
@@ -776,3 +839,217 @@ class SmsHubDB:
             }
             for r in rows
         ]
+
+    # ------------------------------------------------------------------ 临时分享链接（阅后即焚 / 定时过期）
+
+    def create_share_link(
+        self,
+        phone: str,
+        created_by: str,
+        ttl_seconds: int = 600,
+        max_views: int = 1,
+        sender_filter: str = "",
+        label: str = "",
+    ) -> dict[str, Any]:
+        raw_phone = str(phone or "").strip()
+        if not raw_phone:
+            raise ValueError("phone 不能为空")
+        ttl = max(30, min(int(ttl_seconds), 7 * 86400))
+        views_limit = max(0, min(int(max_views), 1000))
+        key = self.resolve_local_key(raw_phone)
+        reg = self.get_phone(key)
+        display_phone = reg["phone"] if reg else normalize_e164(raw_phone)
+        slug = secrets.token_urlsafe(12)
+        now = time.time()
+        expires_at = now + ttl
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO share_links
+                    (slug, local_number, phone, sender_filter, label, created_by, max_views, view_count, expires_at, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    slug,
+                    key,
+                    display_phone,
+                    str(sender_filter or "").strip(),
+                    str(label or "").strip()[:80],
+                    str(created_by or ""),
+                    views_limit,
+                    expires_at,
+                    now,
+                ),
+            )
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM share_links WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+            return self._share_row_to_dict(row)
+
+    def list_share_links(self, principal: AuthPrincipal | None = None) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM share_links ORDER BY id DESC LIMIT 200"
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            item = self._share_row_to_dict(r)
+            if principal is None or principal.is_admin or principal.can_access_phone(
+                item["phone"], item["local_number"]
+            ):
+                out.append(item)
+        return out
+
+    def revoke_share_link(
+        self, share_id: int, principal: AuthPrincipal | None = None
+    ) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM share_links WHERE id = ?", (int(share_id),)
+            ).fetchone()
+            if not row:
+                return False
+            if principal is not None and not principal.is_admin:
+                if not principal.can_access_phone(row["phone"], row["local_number"]):
+                    return False
+            cur = self._conn.execute("DELETE FROM share_links WHERE id = ?", (int(share_id),))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def consume_share_link(self, slug: str) -> tuple[dict[str, Any] | None, str]:
+        """原子校验并计次访问分享链接。返回 (share_dict | None, status)。"""
+        now = time.time()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM share_links WHERE slug = ?", (str(slug).strip(),)
+            ).fetchone()
+            if not row:
+                return None, "not_found"
+            if float(row["expires_at"]) <= now:
+                return self._share_row_to_dict(row), "expired"
+            max_v = int(row["max_views"])
+            cur_v = int(row["view_count"])
+            if max_v > 0 and cur_v >= max_v:
+                return self._share_row_to_dict(row), "exhausted"
+            self._conn.execute(
+                "UPDATE share_links SET view_count = view_count + 1 WHERE id = ?",
+                (row["id"],),
+            )
+            self._conn.commit()
+            updated = self._conn.execute(
+                "SELECT * FROM share_links WHERE id = ?", (row["id"],)
+            ).fetchone()
+            return self._share_row_to_dict(updated), "ok"
+
+    @staticmethod
+    def _share_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        now = time.time()
+        max_v = int(row["max_views"])
+        cur_v = int(row["view_count"])
+        exp = float(row["expires_at"])
+        if exp <= now:
+            status = "expired"
+        elif max_v > 0 and cur_v >= max_v:
+            status = "exhausted"
+        else:
+            status = "active"
+        return {
+            "id": int(row["id"]),
+            "slug": row["slug"],
+            "phone": row["phone"],
+            "local_number": row["local_number"],
+            "sender_filter": row["sender_filter"],
+            "label": row["label"],
+            "created_by": row["created_by"],
+            "max_views": max_v,
+            "view_count": cur_v,
+            "remaining_views": max(0, max_v - cur_v) if max_v > 0 else None,
+            "expires_at": exp,
+            "remaining_seconds": max(0, int(exp - now)),
+            "status": status,
+            "created_at": float(row["created_at"]),
+        }
+
+    # ------------------------------------------------------------------ 统计分析
+
+    def get_stats(self, principal: AuthPrincipal | None = None) -> dict[str, Any]:
+        now = time.time()
+        cutoff_24h = now - 86400.0
+        cutoff_7d = now - 7 * 86400.0
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT local_number, phone, sender, content, code, received_at FROM messages"
+            ).fetchall()
+            tokens_count = int(self._conn.execute("SELECT COUNT(*) FROM tokens").fetchone()[0])
+            notifiers_count = int(self._conn.execute("SELECT COUNT(*) FROM notifiers").fetchone()[0])
+            share_rows = self._conn.execute("SELECT * FROM share_links").fetchall()
+
+        total = 0
+        otp_hits = 0
+        last_24h = 0
+        last_7d = 0
+        by_phone: dict[str, int] = {}
+        by_sender: dict[str, int] = {}
+        hourly: list[int] = [0] * 24  # index 0 = 23h ago, index 23 = current hour
+
+        for r in rows:
+            if principal is not None:
+                if not principal.can_access_phone(r["phone"], r["local_number"]):
+                    continue
+                if not principal.can_view_sender(r["sender"], r["content"]):
+                    continue
+            total += 1
+            if r["code"]:
+                otp_hits += 1
+            ts = float(r["received_at"] or 0)
+            if ts >= cutoff_7d:
+                last_7d += 1
+            if ts >= cutoff_24h:
+                last_24h += 1
+                age_h = int((now - ts) // 3600)
+                if 0 <= age_h < 24:
+                    hourly[23 - age_h] += 1
+            ph = r["phone"]
+            by_phone[ph] = by_phone.get(ph, 0) + 1
+            snd = (r["sender"] or "unknown").strip() or "unknown"
+            by_sender[snd] = by_sender.get(snd, 0) + 1
+
+        active_shares = 0
+        for sr in share_rows:
+            if principal is not None and not principal.is_admin:
+                if not principal.can_access_phone(sr["phone"], sr["local_number"]):
+                    continue
+            if self._share_row_to_dict(sr)["status"] == "active":
+                active_shares += 1
+
+        top_senders = [
+            {"sender": k, "count": v}
+            for k, v in sorted(by_sender.items(), key=lambda x: (-x[1], x[0]))[:10]
+        ]
+        phone_breakdown = [
+            {"phone": k, "count": v}
+            for k, v in sorted(by_phone.items(), key=lambda x: (-x[1], x[0]))
+        ]
+        cur_hour_start = int(now // 3600) * 3600
+        hourly_series = [
+            {"hour_ts": cur_hour_start - (23 - i) * 3600, "count": hourly[i]}
+            for i in range(24)
+        ]
+
+        out: dict[str, Any] = {
+            "total_messages": total,
+            "last_24h": last_24h,
+            "last_7d": last_7d,
+            "otp_hits": otp_hits,
+            "otp_rate": round(otp_hits / total, 4) if total else 0.0,
+            "active_shares": active_shares,
+            "by_phone": phone_breakdown,
+            "top_senders": top_senders,
+            "hourly_24h": hourly_series,
+        }
+        if principal is None or principal.is_admin:
+            out["tokens_count"] = tokens_count
+            out["notifiers_count"] = notifiers_count
+        return out

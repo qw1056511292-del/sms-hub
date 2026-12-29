@@ -34,6 +34,16 @@ python3 -m sms_hub serve --host 0.0.0.0 --port 8080
 
 ---
 
+## v1.1 新增亮点
+
+- **⚡ 实时 SSE 短信流（`GET /api/v1/stream`）**：Web 控制台支持 `🟢 Live` 毫秒级实时推送（严格按 RBAC 隔离号码与发件方），断线自动回退轮询。
+- **🔥 阅后即焚 / 定时过期取码链接（`POST /api/v1/shares`、`GET /s/{slug}`）**：给同事临时分享一次验证码，无需暴露 API Token，支持限定发送方、过期时间与查看次数上限（默认 1 次阅后即焚，自动脱敏号码）。
+- **📊 数据统计面板（`GET /api/v1/stats`）**：零外链纯 CSS 呈现总短信量、24h/7d 趋势、验证码提取率、24 小时柱状分布、Top 发送方与各号码占比。
+- **🔎 全文检索（`?q=`）与 MCP 搜索**：REST 接口与 MCP `get_latest_messages` 工具均支持按发送方、正文或验证码关键词模糊检索。
+- **🧹 隐私清理（单条删除 + `SMS_RETENTION_DAYS` 自动过期）**：支持管理员删除单条敏感短信或批量清理 N 天前历史记录（`POST /api/v1/admin/messages/purge`）。
+
+---
+
 ## 核心接入方式
 
 1. **兼容 `SmsForwarder`**：Webhook 填 `https://sms.example.com/webhook/smsforwarder/+15550101234?token=<INGEST_TOKEN>`（自动兼容 10/13 位时间戳与 `sim_info`）。

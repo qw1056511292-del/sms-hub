@@ -44,12 +44,13 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "get_latest_messages",
-        "description": "Fetch recent full SMS messages for a specific phone number (or across all authorized phones if omitted). Use this to inspect raw message bodies instead of only the parsed OTP code.",
+        "description": "Fetch recent full SMS messages for a specific phone number (or across all authorized phones if omitted). Supports optional sender filter and full-text query `q` across sender, body, and OTP code.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "phone": {"type": "string", "description": "Phone number in E.164 or local format (e.g. +15550101234)."},
                 "sender": {"type": "string", "description": "Optional sender or keyword filter (e.g. OpenAI, Google)."},
+                "q": {"type": "string", "description": "Optional case-insensitive search term matching sender, body, OTP code, or phone."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 10},
             },
             "additionalProperties": False,
@@ -243,7 +244,7 @@ class McpServer:
 
         if name == "get_latest_messages":
             phone = (args.get("phone") or "").strip()
-            query = {"limit": args.get("limit", 10), "sender": args.get("sender")}
+            query = {"limit": args.get("limit", 10), "sender": args.get("sender"), "q": args.get("q")}
             if phone:
                 enc = urllib.parse.quote(phone, safe="+")
                 return self.client.request("GET", f"/api/v1/phones/{enc}/messages", query=query)
