@@ -34,6 +34,14 @@ python3 -m sms_hub serve --host 0.0.0.0 --port 8080
 
 ---
 
+## v1.2 新增：短信 ↔ AI Agent 零竞态衔接
+
+- **🎯 零竞态游标协议（`GET /api/v1/phones/{phone}/cursor` + `/wait?after_seq=`）**：点击“发送验证码”前先拍下 `seq` 游标，再携带 `after_seq` 等待，彻底解决短信秒到导致 AI Agent / Playwright 漏码超时的竞态问题。
+- **🧠 结构化短信意图识别（零依赖）**：每条短信自动附带 `category`（`otp` / `magic_link` / `security_alert` / `delivery` / `billing` / `general`）、提取的 `links`（支持魔法登录链接）、`expires_hint`（有效期提示）与 `service_guess`；`/wait` 支持 `extract=code|link|any`。
+- **🔌 MCP Server 升级至 7 个全注解工具**：新增 **`get_inbox_cursor`** 与 **`create_share_link`**（让 Agent 在对话里直接给同事发阅后即焚链接，不泄露 Token）。
+- **⚙️ 一键生成 Agent 接入配置**：命令行运行 `python3 -m sms_hub agent-config --url https://sms.example.com` 或打开 `/ui` 的 **「AI Agent 接入」** 标签页，直接复制 Claude Code / Cursor / Codex / Gemini CLI 配置。
+- **📦 开箱即用生态集成（`integrations/`）**：新增 [Agent Skill](integrations/agent-skill/SKILL.md)、Playwright [Python](integrations/playwright/sms_hub_otp.py) / [TypeScript](integrations/playwright/smsHubOtp.ts) 助手、[OpenAI / Anthropic 函数调用封装](integrations/openai_agents_tools.py) 与 [GitHub Actions E2E 示例](integrations/github-actions/e2e-otp-example.yml)。
+
 ## v1.1 新增亮点
 
 - **⚡ 实时 SSE 短信流（`GET /api/v1/stream`）**：Web 控制台支持 `🟢 Live` 毫秒级实时推送（严格按 RBAC 隔离号码与发件方），断线自动回退轮询。

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .agent_config import build_agent_configs
 from .db import AuthPrincipal, SmsHubDB
 from .extract import extract_code, mask_phone, normalize_e164, normalize_phone_key, sender_match
 from .notifiers import dispatch_notifications_async, send_single_notification
@@ -27,7 +28,7 @@ WEB_INDEX_PATH = Path(__file__).resolve().parent / "web" / "index.html"
 _UNSET: Any = object()
 
 _PHONE_ROUTE_RE = re.compile(
-    r"^/api/v1/phones/([^/]+)(?:/(messages|code|wait|ingest))?$"
+    r"^/api/v1/phones/([^/]+)(?:/(messages|code|wait|ingest|cursor))?$"
 )
 _MSG_ID_RE = re.compile(r"^/api/v1/messages/(\d+)$")
 _SHARE_ID_RE = re.compile(r"^/api/v1/shares/(\d+)$")
@@ -262,6 +263,8 @@ class AppConfig:
         sender: str | None = None,
         pattern: str | None = None,
         include_existing: bool = False,
+        after_seq: int | None = None,
+        extract_mode: str = "any",
         principal: AuthPrincipal | None = None,
     ) -> dict[str, Any] | None:
         reg = self.db.get_phone(phone)
@@ -274,19 +277,23 @@ class AppConfig:
                 sender=sender,
                 pattern=pattern,
                 include_existing=include_existing,
+                after_seq=after_seq,
+                extract_mode=extract_mode,
                 principal=principal,
             )
 
-        # Storytrain 渠道：先同步一次建立基线，再同时监听 Webhook 入库与上游 API 轮询
+        # Storytrain 渠道：先同步一次建立基线（若传入 after_seq 则直接从该游标开始，避免竞态漏码）
         self._sync_storytrain_phone(phone, limit=10)
-        if include_existing:
+        if include_existing and after_seq is None:
             existing = self.db.list_messages(phone=phone, limit=10, sender=sender, principal=principal)
-            if existing:
-                hit = dict(existing[0])
-                hit["code"] = extract_code(hit.get("content", ""), pattern)
-                return hit
+            for item in existing:
+                hit = dict(item)
+                if pattern:
+                    hit["code"] = extract_code(hit.get("content", ""), pattern)
+                if self.db._matches_extract_mode(hit, extract_mode):
+                    return hit
 
-        baseline = self.db.latest_seq()
+        baseline = int(after_seq) if after_seq is not None else self.db.latest_seq()
         deadline = time.monotonic() + max(1.0, min(timeout, 240.0))
         while True:
             self._sync_storytrain_phone(phone, limit=10)
@@ -294,8 +301,10 @@ class AppConfig:
                 if int(item.get("seq", 0)) <= baseline:
                     continue
                 hit = dict(item)
-                hit["code"] = extract_code(hit.get("content", ""), pattern)
-                return hit
+                if pattern:
+                    hit["code"] = extract_code(hit.get("content", ""), pattern)
+                if self.db._matches_extract_mode(hit, extract_mode):
+                    return hit
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
@@ -496,6 +505,21 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                     self._json(200, {"shares": cfg.db.list_share_links(principal=principal)})
                     return
 
+                if path == "/api/v1/cursor":
+                    if principal.role == "ingest":
+                        self._json(403, {"error": "forbidden"})
+                        return
+                    self._json(200, {"seq": cfg.db.latest_seq()})
+                    return
+
+                if path == "/api/v1/agent-config":
+                    host_hdr = self.headers.get("Host", "").strip()
+                    scheme = self.headers.get("X-Forwarded-Proto", "http").split(",")[0].strip() or "http"
+                    url_param = (qs.get("url") or [""])[0].strip()
+                    base_url = url_param or (f"{scheme}://{host_hdr}" if host_hdr else "https://sms.example.com")
+                    self._json(200, build_agent_configs(base_url))
+                    return
+
                 # 实时 SSE 短信流：GET /api/v1/stream[?after_seq=N&max_events=M&token=...]
                 if path == "/api/v1/stream":
                     if principal.role == "ingest":
@@ -636,6 +660,17 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                         self._json(404, {"error": "no matching code found"})
                         return
 
+                    if action == "cursor":
+                        reg = cfg.db.get_phone(phone_arg)
+                        self._json(
+                            200,
+                            {
+                                "phone": reg["phone"] if reg else normalize_e164(phone_arg),
+                                "seq": cfg.db.latest_seq(),
+                            },
+                        )
+                        return
+
                     if action == "wait":
                         timeout = max(1.0, min(float((qs.get("timeout") or ["60"])[0]), 240.0))
                         interval = max(1.0, min(float((qs.get("interval") or ["3"])[0]), 15.0))
@@ -644,6 +679,9 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                         include_existing = (qs.get("include_existing") or ["0"])[0].lower() in (
                             "1", "true", "yes",
                         )
+                        after_seq_raw = (qs.get("after_seq") or [None])[0]
+                        after_seq = int(after_seq_raw) if after_seq_raw and after_seq_raw.isdigit() else None
+                        extract_mode = (qs.get("extract") or ["any"])[0].strip().lower()
                         hit = cfg.wait_phone_code(
                             phone_arg,
                             timeout=timeout,
@@ -651,6 +689,8 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                             sender=sender,
                             pattern=pattern,
                             include_existing=include_existing,
+                            after_seq=after_seq,
+                            extract_mode=extract_mode,
                             principal=principal,
                         )
                         if not hit:
@@ -661,7 +701,7 @@ def make_handler(cfg: AppConfig) -> type[BaseHTTPRequestHandler]:
                             principal.role,
                             "wait_code",
                             phone=hit.get("phone", phone_arg),
-                            detail=f"sender={hit.get('sender', '')}",
+                            detail=f"sender={hit.get('sender', '')} mode={extract_mode}",
                             remote_ip=self._client_ip(),
                         )
                         self._json(200, hit)

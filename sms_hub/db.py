@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .extract import (
+    classify_sms,
     digits_only,
     extract_code,
     normalize_e164,
@@ -525,15 +526,19 @@ class SmsHubDB:
         sender: str | None = None,
         pattern: str | None = None,
         include_existing: bool = False,
+        after_seq: int | None = None,
+        extract_mode: str = "any",
         principal: AuthPrincipal | None = None,
     ) -> dict[str, Any] | None:
         deadline = time.monotonic() + max(0.5, min(timeout, 280.0))
         with self._cond:
             key = self.resolve_local_key(phone)
-            if include_existing:
+            if include_existing and after_seq is None:
                 for item in self.list_messages(phone=key, limit=20, sender=sender, principal=principal):
-                    return self._format_match(item, pattern)
-            baseline = self.latest_seq()
+                    formatted = self._format_match(item, pattern)
+                    if self._matches_extract_mode(formatted, extract_mode):
+                        return formatted
+            baseline = int(after_seq) if after_seq is not None else self.latest_seq()
             while True:
                 rows = self._conn.execute(
                     "SELECT * FROM messages WHERE local_number = ? AND id > ? ORDER BY id ASC",
@@ -547,11 +552,22 @@ class SmsHubDB:
                         continue
                     if sender and not sender_match(sender, item["sender"], item["content"]):
                         continue
-                    return self._format_match(item, pattern)
+                    formatted = self._format_match(item, pattern)
+                    if self._matches_extract_mode(formatted, extract_mode):
+                        return formatted
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     return None
                 self._cond.wait(timeout=min(remaining, 2.0))
+
+    @staticmethod
+    def _matches_extract_mode(item: dict[str, Any], extract_mode: str) -> bool:
+        mode = (extract_mode or "any").lower()
+        if mode == "code":
+            return bool(item.get("code"))
+        if mode == "link":
+            return bool(item.get("links"))
+        return True
 
     @staticmethod
     def _format_match(item: dict[str, Any], pattern: str | None) -> dict[str, Any]:
@@ -562,6 +578,7 @@ class SmsHubDB:
 
     @staticmethod
     def _msg_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        meta = classify_sms(row["sender"], row["content"], code=row["code"])
         return {
             "seq": int(row["id"]),
             "phone": row["phone"],
@@ -574,6 +591,7 @@ class SmsHubDB:
             "time": row["msg_time"],
             "upstream_id": row["upstream_id"],
             "received_at": row["received_at"],
+            **meta,
         }
 
     # ------------------------------------------------------------------ 多租户 RBAC 令牌

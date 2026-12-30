@@ -26,6 +26,14 @@ Stop paying per-message Twilio bills or juggling fragile personal SMS forwarders
 | **Android Friction** | Sideloading APKs or background kills | Drop-in **`SmsForwarder`** webhook compatibility **AND** zero-APK **ADB bridge** (reads notifications/UI directly) |
 | **Playwright / AI Agents / n8n** | One-way push only; awkward glue code | Blocking **`GET /api/v1/phones/{phone}/wait`** + **stdio MCP Server** (`sms-hub-mcp` with full boolean tool annotations) + **n8n template** |
 
+## What's New in v1.2 — Zero-Race SMS ↔ AI Agent Bridge
+
+- **🎯 Zero-Race Cursor + `after_seq` (`GET /api/v1/phones/{phone}/cursor`, `/wait?after_seq=...`)** — Eliminates the #1 agent OTP race condition: snapshot `seq` *before* clicking "Send Code", then wait with `after_seq` so even sub-second SMS arrivals are never missed.
+- **🧠 Structured Agent-Ready SMS Enrichment** — Zero-dependency `category` (`otp` / `magic_link` / `security_alert` / `delivery` / `billing` / `general`), extracted `links`, `expires_hint`, and `service_guess` on every message payload (plus `extract=code|link|any` on `/wait`).
+- **🔌 Expanded MCP Server (7 Fully Annotated Tools)** — Added **`get_inbox_cursor`** and **`create_share_link`** (hand teammates a burn-after-reading OTP URL right in chat without exposing tokens).
+- **⚙️ One-Click Agent Config Generator** — Run `python3 -m sms_hub agent-config --url https://sms.example.com` or open the **`AI Agent 接入`** tab in `/ui` for ready-to-copy configs for Claude Code, Claude Desktop, Cursor, Codex, and Gemini CLI.
+- **📦 Drop-In Integrations (`integrations/`)** — Added [Agent Skill](integrations/agent-skill/SKILL.md), Playwright [Python](integrations/playwright/sms_hub_otp.py) & [TypeScript](integrations/playwright/smsHubOtp.ts) zero-race helpers, [OpenAI/Anthropic Function-Calling Wrapper](integrations/openai_agents_tools.py), and [GitHub Actions E2E example](integrations/github-actions/e2e-otp-example.yml).
+
 ## What's New in v1.1
 
 - **⚡ Real-Time SSE Live Stream (`GET /api/v1/stream`)** — Zero-polling instant push into the Web Console (with RBAC phone & sender isolation and automatic polling fallback).

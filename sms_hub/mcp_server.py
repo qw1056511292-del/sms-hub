@@ -84,8 +84,26 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "get_inbox_cursor",
+        "description": "Snapshot the current latest SMS sequence cursor (`seq`). Call this BEFORE clicking 'Send Code' in a browser/app, then pass `after_seq` to `wait_for_code` so fast-arriving OTPs are never missed.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "phone": {"type": "string", "description": "Optional phone number to scope the check."},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Get Inbox Cursor (Zero-Race)",
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "wait_for_code",
-        "description": "Block and wait for a NEW incoming SMS verification code on a phone number (ignores older codes unless include_existing=true).",
+        "description": "Block and wait for a NEW incoming SMS verification code or magic link on a phone number. Pass `after_seq` from `get_inbox_cursor` to avoid race conditions when SMS arrives quickly.",
         "inputSchema": {
             "type": "object",
             "required": ["phone"],
@@ -95,6 +113,8 @@ TOOLS: list[dict[str, Any]] = [
                 "sender": {"type": "string", "description": "Optional sender or keyword filter (e.g. OpenAI)."},
                 "pattern": {"type": "string", "description": "Optional custom regex pattern."},
                 "include_existing": {"type": "boolean", "default": False, "description": "Return immediately if a matching cached SMS already exists."},
+                "after_seq": {"type": "integer", "minimum": 0, "description": "Zero-race sequence cursor returned by `get_inbox_cursor` before triggering OTP send."},
+                "extract": {"type": "string", "enum": ["any", "code", "link"], "default": "any", "description": "Wait for any matching SMS, only SMS containing an OTP code, or only SMS containing a magic link."},
             },
             "additionalProperties": False,
         },
@@ -103,6 +123,29 @@ TOOLS: list[dict[str, Any]] = [
             "readOnlyHint": True,
             "destructiveHint": False,
             "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "create_share_link",
+        "description": "Create a temporary, burn-after-reading share link (/s/{slug}) for the latest OTP on an authorized phone number, so a human teammate can view one verification code without exposing any API token.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["phone"],
+            "properties": {
+                "phone": {"type": "string", "description": "Authorized phone number to share the latest OTP from."},
+                "ttl_seconds": {"type": "integer", "minimum": 30, "maximum": 604800, "default": 600, "description": "Expiration time in seconds (default 600 = 10 min)."},
+                "max_views": {"type": "integer", "minimum": 0, "maximum": 1000, "default": 1, "description": "Maximum allowed views (1 = burn after reading, 0 = unlimited until TTL)."},
+                "sender_filter": {"type": "string", "description": "Optional sender or keyword filter."},
+                "label": {"type": "string", "description": "Short human-readable label for the share page."},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {
+            "title": "Create One-Time OTP Share Link",
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
             "openWorldHint": False,
         },
     },
@@ -258,21 +301,51 @@ class McpServer:
                 return self.client.request("GET", f"/api/v1/phones/{enc}/code", query=query)
             return self.client.request("GET", "/api/v1/code", query=query)
 
+        if name == "get_inbox_cursor":
+            phone = (args.get("phone") or "").strip()
+            if phone:
+                enc = urllib.parse.quote(phone, safe="+")
+                return self.client.request("GET", f"/api/v1/phones/{enc}/cursor")
+            return self.client.request("GET", "/api/v1/cursor")
+
         if name == "wait_for_code":
             phone = str(args.get("phone") or "").strip()
             if not phone:
                 raise ValueError("phone is required")
             timeout = float(args.get("timeout", 60))
             enc = urllib.parse.quote(phone, safe="+")
-            query = {
+            query: dict[str, Any] = {
                 "timeout": timeout,
                 "sender": args.get("sender"),
                 "pattern": args.get("pattern"),
                 "include_existing": "1" if args.get("include_existing") else "0",
+                "extract": args.get("extract") or "any",
             }
+            if args.get("after_seq") is not None:
+                query["after_seq"] = int(args["after_seq"])
             return self.client.request(
                 "GET", f"/api/v1/phones/{enc}/wait", query=query, timeout=timeout + 15.0
             )
+
+        if name == "create_share_link":
+            phone = str(args.get("phone") or "").strip()
+            if not phone:
+                raise ValueError("phone is required")
+            res = self.client.request(
+                "POST",
+                "/api/v1/shares",
+                body={
+                    "phone": phone,
+                    "ttl_seconds": int(args.get("ttl_seconds", 600)),
+                    "max_views": int(args.get("max_views", 1)),
+                    "sender_filter": str(args.get("sender_filter") or ""),
+                    "label": str(args.get("label") or ""),
+                },
+            )
+            share = res.get("share") or {}
+            if share.get("slug"):
+                res["share_url"] = f"{self.client.base_url}/s/{share['slug']}"
+            return res
 
         if name == "ingest_sms":
             phone = str(args.get("phone") or "").strip()

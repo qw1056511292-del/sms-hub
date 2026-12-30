@@ -1,0 +1,28 @@
+# Example GitHub Actions job: Playwright E2E test with zero-race SMS Hub OTP retrieval
+# Add SMS_HUB_URL, SMS_HUB_TOKEN, and E2E_TEST_PHONE in Repository Secrets.
+name: E2E OTP Smoke Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  e2e-otp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify SMS Hub zero-race cursor & wait
+        env:
+          SMS_HUB_URL: ${{ secrets.SMS_HUB_URL }}
+          SMS_HUB_TOKEN: ${{ secrets.SMS_HUB_TOKEN }}
+          E2E_TEST_PHONE: ${{ secrets.E2E_TEST_PHONE }}
+        run: |
+          SEQ=$(curl -sf -H "Authorization: Bearer $SMS_HUB_TOKEN" \
+            "$SMS_HUB_URL/api/v1/phones/$E2E_TEST_PHONE/cursor" \
+            | python3 -c "import sys,json; print(json.load(sys.stdin)['seq'])")
+          echo "Inbox cursor captured: seq=$SEQ"
+          # Trigger your staging app's OTP send here, then uncomment:
+          # curl -sf -H "Authorization: Bearer $SMS_HUB_TOKEN" \
+          #   "$SMS_HUB_URL/api/v1/phones/$E2E_TEST_PHONE/wait?after_seq=$SEQ&extract=code&timeout=60"

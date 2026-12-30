@@ -120,7 +120,7 @@
   <header>
     <div class="brand">
       <span>📡 SMS Hub</span>
-      <span class="badge">v1.1</span>
+      <span class="badge">v1.2</span>
       <span id="live-badge" class="badge hidden">⚪ 轮询</span>
       <span id="whoami-badge" class="badge green hidden"></span>
     </div>
@@ -147,6 +147,7 @@
       <button class="tab-btn active" data-tab="inbox" onclick="switchTab('inbox')">实时短信箱</button>
       <button class="tab-btn" data-tab="shares" onclick="switchTab('shares')">临时分享</button>
       <button class="tab-btn" data-tab="stats" onclick="switchTab('stats')">数据统计</button>
+      <button class="tab-btn" data-tab="agents" onclick="switchTab('agents')">AI Agent 接入</button>
       <button class="tab-btn" data-tab="phones" onclick="switchTab('phones')">号码路由表</button>
       <button class="tab-btn admin-only hidden" data-tab="notifiers" onclick="switchTab('notifiers')">机器人推送</button>
       <button class="tab-btn admin-only hidden" data-tab="tokens" onclick="switchTab('tokens')">团队分权 Token</button>
@@ -241,6 +242,15 @@
           <span class="muted">天的短信记录（填 0 表示清空全部）</span>
           <button class="danger" onclick="purgeMessages()">立即清理</button>
         </div>
+      </div>
+    </section>
+
+    <!-- AI Agent 一键接入配置 -->
+    <section id="tab-agents" class="hidden">
+      <div class="card">
+        <h3 style="margin:0 0 8px;">AI Agent 一键接入（零竞态游标 + 7 个标准 MCP 工具）</h3>
+        <p class="muted" style="margin:0 0 12px;">全部配置自动预填当前地址且不含明文密钥（使用 <code>SMS_HUB_TOKEN</code> 环境变量）。推荐工作流：先调用 <code>get_inbox_cursor</code> → 触发发码 → 调用 <code>wait_for_code(after_seq=...)</code>。</p>
+        <div id="agent-configs-box" style="display:flex;flex-direction:column;gap:12px;"></div>
       </div>
     </section>
 
@@ -483,11 +493,12 @@
 
     function switchTab(name) {
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
-      ["inbox", "shares", "stats", "phones", "notifiers", "tokens", "audit"].forEach(t => {
+      ["inbox", "shares", "stats", "agents", "phones", "notifiers", "tokens", "audit"].forEach(t => {
         document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
       });
       if (name === "shares") loadShares();
       if (name === "stats") loadStats();
+      if (name === "agents") loadAgentConfigs();
       if (name === "notifiers") loadNotifiers();
       if (name === "tokens") loadTokens();
       if (name === "audit") loadAudit();
@@ -571,10 +582,13 @@
             <div class="msg-meta">
               <span class="mono" style="color:#fff;">${esc(m.phone)}</span>
               <span class="badge">${esc(m.provider)}</span>
-              <span>发件方: ${esc(m.sender)}</span>
+              ${m.category ? `<span class="badge ${m.category === 'otp' || m.category === 'magic_link' ? 'green' : (m.category === 'security_alert' ? 'amber' : '')}">${esc(m.category)}</span>` : ''}
+              <span>发件方: ${esc(m.service_guess && m.service_guess !== 'unknown' ? m.service_guess : m.sender)}</span>
+              ${m.expires_hint ? `<span class="badge amber">有效: ${esc(m.expires_hint)}</span>` : ''}
               <span>${esc(m.time || fmtTs(m.received_at))}</span>
             </div>
             <div class="msg-body">${esc(m.content)}</div>
+            ${(m.links && m.links.length) ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">${m.links.map(u => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" class="badge" style="text-decoration:none;">🔗 打开链接</a>`).join("")}</div>` : ''}
           </div>
           <div class="otp-box">
             ${m.code ? `<div class="otp-code">${esc(m.code)}</div>
@@ -672,6 +686,27 @@
       document.getElementById("st-phones").innerHTML = (s.by_phone || []).map(
         x => `<tr><td class="mono">${esc(x.phone)}</td><td class="mono">${x.count}</td></tr>`
       ).join("") || '<tr><td colspan="2" class="muted">暂无数据</td></tr>';
+    }
+
+    async function loadAgentConfigs() {
+      const base = `${window.location.origin}${API_BASE}`;
+      const cfg = await api(`/api/v1/agent-config?url=${encodeURIComponent(base)}`);
+      const blocks = [
+        { title: "Claude Code CLI", text: cfg.claude_code_cli },
+        { title: "Cursor / Claude Desktop / Gemini CLI (mcp.json)", text: JSON.stringify(cfg.cursor, null, 2) },
+        { title: "OpenAI Codex CLI (~/.codex/config.toml)", text: cfg.codex_toml },
+        { title: "Zero-Race cURL（游标 + after_seq）", text: cfg.curl_zero_race },
+      ];
+      document.getElementById("agent-configs-box").innerHTML = blocks.map((b, i) => `
+        <div style="background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <b>${esc(b.title)}</b>
+            <button class="ghost" onclick="copyText(window._agentSnippets[${i}])">复制</button>
+          </div>
+          <pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-all;color:#cbd5e1;">${esc(b.text)}</pre>
+        </div>
+      `).join("");
+      window._agentSnippets = blocks.map(b => b.text);
     }
 
     async function purgeMessages() {

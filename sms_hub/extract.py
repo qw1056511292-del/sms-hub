@@ -112,6 +112,124 @@ def sender_match(expect: str | None, sender: str, content: str = "") -> bool:
     return bool(a and e) and (e in a or a.endswith(e))
 
 
+# URL extraction for magic links / verification links
+_URL_RE = re.compile(r"https?://[^\s<>\"'\)\]]+", re.I)
+
+# Expiration hints in English & Chinese
+_EXPIRES_RE = re.compile(
+    r"(?:expires?\s+in|valid\s+for|within|过期时间|有效(?:期|时间)?(?:为)?)\s*[:：]?\s*"
+    r"(\d+\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|秒钟?|分钟?|小时))",
+    re.I,
+)
+
+# Common service fingerprints for agent-friendly normalization
+_SERVICE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("OpenAI", re.compile(r"\b(?:openai|chatgpt)\b", re.I)),
+    ("Anthropic", re.compile(r"\b(?:anthropic|claude)\b", re.I)),
+    ("Google", re.compile(r"\b(?:google|gmail|g-\d{6})\b", re.I)),
+    ("GitHub", re.compile(r"\bgithub\b", re.I)),
+    ("Microsoft", re.compile(r"\b(?:microsoft|azure|outlook|office\s*365)\b", re.I)),
+    ("Apple", re.compile(r"\b(?:apple|icloud)\b", re.I)),
+    ("AWS", re.compile(r"\b(?:aws|amazon web services)\b", re.I)),
+    ("Cloudflare", re.compile(r"\bcloudflare\b", re.I)),
+    ("Stripe", re.compile(r"\bstripe\b", re.I)),
+    ("Slack", re.compile(r"\bslack\b", re.I)),
+    ("Discord", re.compile(r"\bdiscord\b", re.I)),
+    ("Telegram", re.compile(r"\btelegram\b", re.I)),
+    ("WhatsApp", re.compile(r"\bwhatsapp\b", re.I)),
+    ("X", re.compile(r"\b(?:twitter|x\s+verification)\b", re.I)),
+    ("Linear", re.compile(r"\blinear\b", re.I)),
+    ("Vercel", re.compile(r"\bvercel\b", re.I)),
+    ("Supabase", re.compile(r"\bsupabase\b", re.I)),
+    ("Twilio", re.compile(r"\btwilio\b", re.I)),
+    ("Shopify", re.compile(r"\bshopify\b", re.I)),
+    ("PayPal", re.compile(r"\bpaypal\b", re.I)),
+)
+
+_SECURITY_RE = re.compile(
+    r"(?:new\s+(?:login|sign-?in|device)|suspicious|password\s+changed|2fa\s+disabled|"
+    r"unauthorized|异地登录|新设备登录|密码已修改|安全提醒|风险提示)",
+    re.I,
+)
+_OTP_HINT_RE = re.compile(
+    r"(?:code|otp|pin|passcode|verification|verify|one-?time|2fa|mfa|验证码|动态码|校验码|安全码)",
+    re.I,
+)
+_DELIVERY_RE = re.compile(
+    r"(?:delivered|package|parcel|tracking|out for delivery|shipment|courier|快递|取件码|驿站|签收)",
+    re.I,
+)
+_BILLING_RE = re.compile(
+    r"(?:charged|payment|invoice|receipt|refund|balance|subscription|扣款|账单|支付成功|余额|消费)",
+    re.I,
+)
+
+
+def extract_links(text: str) -> list[str]:
+    """Extract unique HTTP(S) links from SMS text (trimming trailing punctuation)."""
+    if not text:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in _URL_RE.findall(text):
+        cleaned = raw.rstrip(".,;:!?。，；：！？")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            out.append(cleaned)
+    return out
+
+
+def extract_expires_hint(text: str) -> str | None:
+    """Extract human-readable expiry hint such as '5 minutes' or '10分钟'."""
+    if not text:
+        return None
+    m = _EXPIRES_RE.search(text)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1)).strip()
+    return None
+
+
+def guess_service(sender: str, content: str) -> str:
+    """Infer a canonical service label from sender and body."""
+    combined = f"{sender or ''} {content or ''}"
+    for label, pat in _SERVICE_PATTERNS:
+        if pat.search(combined):
+            return label
+    clean_sender = (sender or "").strip()
+    return clean_sender if clean_sender and clean_sender.lower() != "unknown" else "unknown"
+
+
+def classify_sms(sender: str, content: str, code: str | None = None) -> dict[str, object]:
+    """Produce structured, agent-ready metadata for an SMS without external dependencies."""
+    text = content or ""
+    links = extract_links(text)
+    expires_hint = extract_expires_hint(text)
+    service_guess = guess_service(sender, text)
+    parsed_code = code if code is not None else extract_code(text)
+
+    if parsed_code and _OTP_HINT_RE.search(text):
+        category = "otp"
+    elif links and _OTP_HINT_RE.search(text):
+        category = "magic_link"
+    elif _SECURITY_RE.search(text):
+        category = "security_alert"
+    elif _DELIVERY_RE.search(text):
+        category = "delivery"
+    elif _BILLING_RE.search(text):
+        category = "billing"
+    elif parsed_code and re.fullmatch(r"\d{4,8}", parsed_code):
+        category = "otp"
+    else:
+        category = "general"
+
+    return {
+        "category": category,
+        "links": links,
+        "expires_hint": expires_hint,
+        "service_guess": service_guess,
+    }
+
+
 def ssl_context() -> ssl.SSLContext:
     """创建校验完整的 SSL 上下文，同时兼容自定义 SSL_CERT_FILE 代理证书环境。"""
     ctx = ssl.create_default_context()

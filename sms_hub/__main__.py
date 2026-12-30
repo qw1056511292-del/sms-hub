@@ -1,4 +1,4 @@
-"""统一入口：python3 -m sms_hub [serve|mcp|roamless] ..."""
+"""统一入口：python3 -m sms_hub [serve|mcp|agent-config|roamless] ..."""
 
 from __future__ import annotations
 
@@ -15,12 +15,16 @@ def main(argv: list[str] | None = None) -> int:
         from . import mcp_server
 
         return mcp_server.main(args[1:])
+    if args[0] == "agent-config":
+        from . import agent_config
+
+        return agent_config.main(args[1:])
     if args[0] == "roamless":
         from .providers import roamless
 
         return roamless.main(args[1:])
 
-    print("用法: python3 -m sms_hub <serve|mcp|roamless> [参数...]", file=sys.stderr)
+    print("用法: python3 -m sms_hub <serve|mcp|agent-config|roamless> [参数...]", file=sys.stderr)
     return 2
 
 
